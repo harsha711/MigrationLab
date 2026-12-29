@@ -176,6 +176,36 @@ def test_complete_experiment_advances(experiment):
     assert first["B"]["review"]["total_tokens"] == 1000 + phase9.SELECTED[IDS[0]][1]
 
 
+def test_more_valid_drafts_with_a_zero_median_does_not_advance(experiment):
+    # The middle deltas cancel, so neither the largest saving nor the gain breaks the tie.
+    for i in (2, 3):
+        records = [_frozen(IDS[i]), _patch(IDS[i], total=7000)]
+        _replace(experiment[i], i, "B", records, _plan())
+    result = _report(experiment)
+    assert result["blockers"] == [] and result["decision"] == "do_not_advance"
+    assert [p["opening_token_delta_b_minus_a"] for p in result["pairs"]] == [-9000, -3000, 3000, 3000]
+    assert result["median_opening_token_delta"] == 0
+    assert result["criteria"] == {
+        "no_draft_lost_validity": True,
+        "at_least_one_draft_gained_validity": True,
+        "median_token_delta_below_zero": False,
+    }
+
+
+def test_fewer_tokens_without_a_validity_gain_does_not_advance(experiment):
+    full = _plan(plan_id="full")
+    _replace(experiment[0], 0, "A", [_frozen(IDS[0]), _record(1, full, 4000)], full)
+    result = _report(experiment)
+    assert result["blockers"] == [] and result["decision"] == "do_not_advance"
+    assert [p["validity_change"] for p in result["pairs"]] == ["same"] * 4
+    assert result["median_opening_token_delta"] == -3000
+    assert result["criteria"] == {
+        "no_draft_lost_validity": True,
+        "at_least_one_draft_gained_validity": False,
+        "median_token_delta_below_zero": True,
+    }
+
+
 def test_later_requests_stay_out_of_the_opening_tokens(experiment):
     later = {"planner-1-preflight": [_record(0, _plan(), 7000)]}
     _replace(experiment[1], 1, "B", [_frozen(IDS[1]), _patch(IDS[1])], _plan(), extra=later)
