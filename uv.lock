@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.12.*"
 
 [[package]]
@@ -329,19 +329,19 @@ wheels = [
 
 [[package]]
 name = "pglast"
-version = "8.6"
+version = "8.9"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/10/0f/a57bd0a63e41bea87bb9779495523e7ad0e9f44bdfa7cb7775c14139c1b1/pglast-8.6.tar.gz", hash = "sha256:80476de5d062178335315087cc61d8bfcdcdd399f191e9152dd4d763bdd62e1f", size = 3852877, upload-time = "2026-10-14T08:01:39.523Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f1/21/de733535c819287b267f16cd63b59c5d10f8934e12d79f4921d4be2e5bbb/pglast-8.9.tar.gz", hash = "sha256:d99df8cbe4a5902c193be31eebc04c08602766379a61c3d7fc5f9bb74986e450", size = 4105589, upload-time = "2026-11-19T07:35:26.377Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f3/c8/c344e88587581b4f2a9f5fb2c406b17fd89dac8a3a5e9617a3d6acea7a19/pglast-8.6-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:84d57551375d3dc7c7f4e7668304d548cdaff142523a5f27c817aa0ca14e2a51", size = 1785066, upload-time = "2026-10-14T08:26:45.512Z" },
-    { url = "https://files.pythonhosted.org/packages/45/02/273781f3af5cf0757c8540068e700de4b4a736061f009c4e2decf29b299e/pglast-8.6-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:63cb604c7f2a5c183051297c140a61ff1b83365a474e11db44a2ccb70a8d2eec", size = 1643085, upload-time = "2026-10-14T08:26:46.998Z" },
-    { url = "https://files.pythonhosted.org/packages/fd/fd/fae80f29501e95ce202863c03d456b2b43dde015583de464e4a5c8e6d069/pglast-8.6-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:b01c2e2cc432d4382f0918b65bb2c459615b28591019e5bf30c6d2ea9c789c53", size = 7703738, upload-time = "2026-10-14T08:26:48.445Z" },
-    { url = "https://files.pythonhosted.org/packages/6c/f3/df1ec3e31395320a5427ddf56ac8e82b357879cf703efbaeb430303e30d8/pglast-8.6-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:da45c5927889e9fb193f4e10e561a09043ef31da1d224d24ec48bc2755311e47", size = 7962605, upload-time = "2026-10-14T08:26:50.172Z" },
-    { url = "https://files.pythonhosted.org/packages/82/17/5521d48c9bbd9b32b61350b0fc1834b828cbae49c3b5eb08c17c58ae8725/pglast-8.6-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:cb959aa3e575ddbc7ac3f58170013427776261bd073ea31b9150bb33161a03f2", size = 7440081, upload-time = "2026-10-14T08:26:51.953Z" },
-    { url = "https://files.pythonhosted.org/packages/7e/c0/576b56438c2243e5bbfe1771e52a3567073ea82c9c424cc1445c42fff452/pglast-8.6-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:8ac594a45c2fd18bfef711a27b7d0582acf31dbf0d21dd671914c698cc20b58e", size = 7718955, upload-time = "2026-10-14T08:26:53.616Z" },
-    { url = "https://files.pythonhosted.org/packages/15/ff/c8129d4af2c200976963cf32e3597bc4a027fdf8ff3756e787b10cdf343d/pglast-8.6-cp312-cp312-win32.whl", hash = "sha256:266564e6800e864e535a436059da495f5802d5eda74ab81641d34f033d40000d", size = 1480856, upload-time = "2026-10-14T08:26:55.347Z" },
-    { url = "https://files.pythonhosted.org/packages/e1/ed/24a173003abc5cbc41707b511f3661ee534dfd66c3ec7987cf0bc5e623c4/pglast-8.6-cp312-cp312-win_amd64.whl", hash = "sha256:4902b8a50e67cb7ff0f58d0fb86e896869d6cde3495a3d838e5d6c3de0352187", size = 1604449, upload-time = "2026-10-14T08:26:56.652Z" },
-    { url = "https://files.pythonhosted.org/packages/8f/de/97a3eb0e2abacb5f6d64621b95b6eb0a30d254d96889da6139b5342ce655/pglast-8.6-cp312-cp312-win_arm64.whl", hash = "sha256:f05a6409195463f3830e007f03743cee5651f09cf350d19ff9cff17bb1d3e1e2", size = 1482585, upload-time = "2026-10-14T08:26:57.883Z" },
+    { url = "https://files.pythonhosted.org/packages/ad/c9/241996887b3e7c30dec4062ba71518991fdcbfde0acbb73c36a418f80d67/pglast-8.9-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:3d36ebfc97ae49e942db24b4ccb7a089b8a2e721e92be94558165cb75eb08ef6", size = 1792230, upload-time = "2026-11-19T08:08:42.303Z" },
+    { url = "https://files.pythonhosted.org/packages/0f/ad/a53a19b92e305b1d30c15a6a7f60b1ee271519e134fe1fa72e12568c5324/pglast-8.9-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:42d951836469d9b521a35dec809dbfb368f4611b391b2cc845803d3f7b9edd7e", size = 1709592, upload-time = "2026-11-19T08:08:43.622Z" },
+    { url = "https://files.pythonhosted.org/packages/ff/33/50f67d1298a5f4ab779b4182389990d2f9ea9f5ab7ec213627e8030fd3db/pglast-8.9-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:93be5cfea643e1fc40a7e0b2b98ed1d430fe6345e2a37d7c173e5d140a13f099", size = 7711695, upload-time = "2026-11-19T08:08:45.309Z" },
+    { url = "https://files.pythonhosted.org/packages/6b/1f/b2c005473492b1ef3d78fe2f6454b14b7b948e104a4d729270cd043e9e10/pglast-8.9-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8e77490a0d9f589c35c7bd25318ed95ccb3c93aef5d362a5b82890f63284d440", size = 7985337, upload-time = "2026-11-19T08:08:46.9Z" },
+    { url = "https://files.pythonhosted.org/packages/9e/35/7def77a19aaaebd4fafddadc6974aed4bc8bee1f4d639dff343ace72b33b/pglast-8.9-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:0689eabd1f7c21503b4fa9e5227cc1cf7a9ebb7c90ab593758117c3241729277", size = 7455469, upload-time = "2026-11-19T08:08:48.507Z" },
+    { url = "https://files.pythonhosted.org/packages/16/47/08f1460dda16fe59514fc49dc567789c5439fe2a90b1a872f0266471b746/pglast-8.9-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:b5c2fc3e63171721d721d2ae97b98e31ffd628f0c159d908c3da113fa9169978", size = 7735862, upload-time = "2026-11-19T08:08:50.376Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/0e/632360995322694b28f6f8eab265953f3b0af2721dbd633a6bbb6c06aa64/pglast-8.9-cp312-cp312-win32.whl", hash = "sha256:a4b7047e5e572591ffa67f955060864653b15c8634e8dc92557edbdb9f702b8a", size = 1486703, upload-time = "2026-11-19T08:08:52.12Z" },
+    { url = "https://files.pythonhosted.org/packages/08/1a/33e58402633315d76d470a760cd95def5da2ba13b1aa9958309cd6833ef0/pglast-8.9-cp312-cp312-win_amd64.whl", hash = "sha256:c7e76599e9aa8f34065aa54acc2d093eb392ddb42e89029af1d20e9c2e22e1c4", size = 1610899, upload-time = "2026-11-19T08:08:53.623Z" },
+    { url = "https://files.pythonhosted.org/packages/63/39/d1bf7bff1eff4f1efd3c74d7cd37325dff3d2820a765c62e455cf1fb7e24/pglast-8.9-cp312-cp312-win_arm64.whl", hash = "sha256:28645fc02f9fce3c8f04300d7c84109b67d8fc22287642a090b71fbe92ac27cb", size = 1493620, upload-time = "2026-11-19T08:08:55.202Z" },
 ]
 
 [[package]]
