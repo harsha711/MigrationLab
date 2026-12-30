@@ -1,10 +1,12 @@
 import errno
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -12,6 +14,8 @@ import pytest
 
 from migproto import cli
 from migproto.core import lock
+
+TIMEOUT = 10
 
 HOLDER = """
 import os, sys
@@ -52,6 +56,96 @@ def test_other_process_fails_fast_with_owner(holder):
     assert str(err.value).startswith("Another MigrationLab execution is active.")
     assert err.value.owner["pid"] == pid
     assert err.value.owner["command"] == "holder" and err.value.owner["run_id"] == "r-holder"
+
+
+def _compete_for_lock(results, release, barrier):
+    command = multiprocessing.current_process().name
+    for _ in range(1 if barrier is None else 2):
+        if barrier is not None:
+            barrier.wait(timeout=TIMEOUT)
+        try:
+            lock.acquire(command, run_id=f"r-{command}")
+        except lock.ExecutionBusy as exc:
+            results.put_nowait((os.getpid(), "busy", exc.owner))
+        else:
+            try:
+                results.put_nowait((os.getpid(), "acquired", None))
+                if not release.wait(timeout=TIMEOUT):
+                    raise TimeoutError(f"{command} waited too long to release the lock")
+            finally:
+                lock.release()
+            return
+
+
+@contextmanager
+def _lock_processes(ctx):
+    results = ctx.Queue()
+    processes = []
+
+    def start(command, release, barrier=None):
+        proc = ctx.Process(name=command, target=_compete_for_lock, args=(results, release, barrier))
+        proc.start()
+        processes.append(proc)
+        return proc
+
+    try:
+        yield start, results
+    finally:
+        for proc in processes:
+            if proc.is_alive():
+                proc.kill()
+        for proc in processes:
+            proc.join(timeout=TIMEOUT)
+            proc.close()
+        results.close()
+
+
+def _assert_owner(owner, proc):
+    assert owner is not None
+    assert owner["pid"] == proc.pid
+    assert owner["command"] == proc.name
+    assert owner["run_id"] == f"r-{proc.name}"
+
+
+def test_processes_retry_after_holder_releases_lock():
+    ctx = multiprocessing.get_context("spawn")
+    release_holder = ctx.Event()
+    release_winner = ctx.Event()
+    barrier = ctx.Barrier(4)  # Three contenders and the parent, reused for both rounds.
+    with _lock_processes(ctx) as (start, results):
+        holder = start("holder", release_holder)
+        contenders = [start(f"contender-{i}", release_winner, barrier) for i in range(3)]
+        assert results.get(timeout=TIMEOUT) == (holder.pid, "acquired", None)
+
+        def run_round():
+            barrier.wait(timeout=TIMEOUT)
+            replies = {}
+            for _ in contenders:
+                pid, status, owner = results.get(timeout=TIMEOUT)
+                replies[pid] = status, owner
+            assert replies.keys() == {proc.pid for proc in contenders}
+            return replies
+
+        for status, owner in run_round().values():
+            assert status == "busy"
+            _assert_owner(owner, holder)
+
+        release_holder.set()
+        holder.join(timeout=TIMEOUT)
+        assert holder.exitcode == 0
+        assert lock.read_owner() is None
+
+        second = run_round()
+        winners = [proc for proc in contenders if second[proc.pid][0] == "acquired"]
+        assert len(winners) == 1
+        # A loser can see the kernel lock before the winner writes its metadata.
+        _assert_owner(lock.read_owner(), winners[0])
+
+        release_winner.set()
+        for proc in contenders:
+            proc.join(timeout=TIMEOUT)
+            assert proc.exitcode == 0
+        assert lock.read_owner() is None
 
 
 def test_probe_does_not_create_a_lock_file(lock_file):
