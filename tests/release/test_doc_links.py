@@ -72,7 +72,9 @@ def _measure_indent(line: str) -> tuple[int, int]:
     return col, idx
 
 
-def _match_list_marker(line: str, col: int, idx: int) -> tuple[int, bool] | None:
+def _match_list_marker(
+    line: str, col: int, idx: int
+) -> tuple[int, bool, int] | None:
     n = len(line)
     if idx >= n:
         return None
@@ -88,13 +90,14 @@ def _match_list_marker(line: str, col: int, idx: int) -> tuple[int, bool] | None
         marker_end = j + 1
         marker_col = col + (marker_end - idx)
     if marker_end >= n or line[marker_end] in "\r\n":
-        return marker_col + 1, True
+        return marker_col + 1, True, marker_end
     if line[marker_end] not in " \t":
         return None
     extra_cols, ws_end = _measure_indent(line[marker_end:])
     content_col = marker_col + (1 if extra_cols >= 5 else extra_cols)
-    is_empty = marker_end + ws_end >= n or line[marker_end + ws_end] in "\r\n"
-    return content_col, is_empty
+    content_idx = marker_end + ws_end
+    is_empty = content_idx >= n or line[content_idx] in "\r\n"
+    return content_col, is_empty, content_idx
 
 
 def _strip_ignored(text: str) -> str:
@@ -225,13 +228,32 @@ def _strip_ignored(text: str) -> str:
                 last_line_blank = False
                 continue
 
-            m = FENCE_RE.match(stripped[idx:]) if col - base_indent < 4 else None
+            list_hit = (
+                _match_list_marker(stripped, col, idx)
+                if col - base_indent < 4
+                else None
+            )
+            if list_hit is not None:
+                content_col, is_empty, content_idx = list_hit
+                list_stack.append((depth, content_col))
+                fence_idx = content_idx
+                fence_indent = content_col
+            else:
+                fence_idx = idx
+                fence_indent = base_indent
+
+            m = (
+                FENCE_RE.match(stripped[fence_idx:])
+                if col - base_indent < 4
+                else None
+            )
             if m and (
-                m.group(1)[0] == "~" or "`" not in stripped[idx + m.end():]
+                m.group(1)[0] == "~"
+                or "`" not in stripped[fence_idx + m.end():]
             ):
                 fence = m.group(1)
                 fence_bq_depth = depth
-                fence_base_indent = base_indent
+                fence_base_indent = fence_indent
                 if nl != -1:
                     out.append("\n")
                     i = nl + 1
@@ -241,18 +263,13 @@ def _strip_ignored(text: str) -> str:
                 last_line_blank = False
                 continue
 
-            if col - base_indent < 4:
-                list_hit = _match_list_marker(stripped, col, idx)
-                if list_hit is not None:
-                    content_col, is_empty = list_hit
-                    list_stack.append((depth, content_col))
-                    can_start_indented_code = is_empty
-                elif ATX_HEADING_RE.match(stripped[idx:]):
-                    can_start_indented_code = True
-                else:
-                    can_start_indented_code = False
+            if list_hit is not None:
+                can_start_indented_code = is_empty
+            elif col - base_indent < 4 and ATX_HEADING_RE.match(stripped[idx:]):
+                can_start_indented_code = True
             else:
                 can_start_indented_code = False
+
             last_line_blank = False
 
         if text.startswith("<!--", i):
@@ -744,4 +761,25 @@ def test_indented_paragraphs_in_list_items_and_continuations_are_checked(tmp_pat
         "README.md:5: missing-list-4.md",
         "README.md:11: missing-ordered-4.md",
         "README.md:14: missing-cont.md",
+    ]
+
+def test_fenced_code_blocks_inside_list_items_are_ignored(tmp_path):
+    _write(
+        tmp_path / "README.md",
+        "\n".join(
+            [
+                "- ```bash",
+                "  [inside-bullet](missing-bullet-inside.md)",
+                "  ```",
+                "- [after-bullet](missing-bullet-after.md)",
+                "1. ~~~python",
+                "   [inside-numbered](missing-numbered-inside.md)",
+                "   ~~~",
+                "1. [after-numbered](missing-numbered-after.md)",
+            ]
+        ),
+    )
+    assert find_broken_links(tmp_path) == [
+        "README.md:4: missing-bullet-after.md",
+        "README.md:8: missing-numbered-after.md",
     ]
