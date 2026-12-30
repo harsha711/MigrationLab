@@ -62,14 +62,16 @@ The Phase 9 offline check reached the expected first retry in all eight cells se
 
 ### Test gaps closed, 2026-12-30
 
-The audit also found rules that held in the code but that no CPU test protected. Tests now cover them. Production code did not change. Each of 35 deliberate breaks, applied one at a time, is caught by one of these tests.
+The audit also found rules that held in the code but that no CPU test protected. Tests now cover them. Each of 35 deliberate breaks, applied one at a time, is caught by one of these tests.
 
 - **Mandatory checks.** A tester's cases are added to the scenario's own, never swapped for them. The Saleor data checks requested at each stage are listed exactly for `rename-note`, `backfill-then-required`, `unique-last-name` and `move-columns`.
 - **Verdicts and evidence.** All topologies, including `swarm` version 2, are checked for a failed review staying `FAIL`, for failed, refused and errored checks all being kept, and for agent text never being recorded as a runner result.
 - **Hidden answers.** Every topology is now searched for the scripted, strict and negative plans and the verdict labels, and the test fails if a review opens a hidden file. Only the investigator scoring label may be read. No leak was found.
 - **Langfuse upload.** One private word stops the whole upload before anything is sent.
 
-These use fake models, a fake dry run and a fake runner. The prompts of the optional SQL retry and failure context settings are not searched for answers. Medium-priority gaps remain, including the Phase 9 scoring rules, which should be covered before Phase 9 resumes.
+One refactor came with them. The shared stage loop checked Saleor's `note` column and smoke tests itself after a rollback. Those checks moved behind the per-application hooks that deploy and retire already used, with the same checks in the same order. All 1,537 CPU tests, all 217 integration tests and scripted run `20261230-132602-agent-loop-scripted` passed afterwards.
+
+The agent tests use fake models, a fake dry run and a fake runner. The prompts of the optional SQL retry and failure context settings are not searched for answers. Medium-priority gaps remain, including the Phase 9 scoring rules, which should be covered before Phase 9 resumes.
 
 ### Test audit fixes, 2026-12-30
 
