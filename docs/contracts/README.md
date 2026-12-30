@@ -106,6 +106,8 @@ When `staged --migration FILE` accepts a [version 1 declaration](../guides/runni
 
 For a rename, the column checks identify the physical table and primary key in `expected` and `observed`. Older records may lack the table there. Use the recorded `schema_state.table` when available. Preservation check names use physical column names, even when the application calls them something else.
 
+On a completed plan with final column requirements, `post_contract.final_schema` records the table and the expected and observed column types and nullability. A mismatch lists the affected columns under `missing`, `type_mismatch` or `nullability_mismatch`. If the database cannot supply the metadata, the outcome is `error` with a “not checked” reason and `observed.columns` is null.
+
 ## 2. Candidate plan
 
 Validated by [`definitions/plans.py`](../../migproto/definitions/plans.py). Unknown keys are rejected. The shape, without real SQL:

@@ -615,6 +615,9 @@ def _execute(log, plan, tests, provenance, keep_db, sc, strict, rows, seed, data
     completed = halted is None and len(stage_log) == len(plan["stages"])
     if completed:
         app.finish(log, ctx, sc, dbname, plan)
+        if sc.final_schema:
+            checks.final_column_schema(log, database, dbname, sc.change["table"],
+                                       sc.final_schema)
     if watch:
         log.set_step("strict")
         watch.finish(completed)

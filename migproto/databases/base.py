@@ -3,7 +3,27 @@
 The runner keeps run database creation and cleanup. Locks are not offered.
 See docs/guides/adapters.md."""
 
-from typing import Protocol
+from dataclasses import dataclass
+from typing import Protocol, runtime_checkable
+
+
+@dataclass(frozen=True)
+class ColumnSchema:
+    """The small, typed part of a column definition used by migration review."""
+
+    type: str
+    nullable: bool
+
+
+@runtime_checkable
+class ColumnSchemaReader(Protocol):
+    def column_schema(self, dbname: str, table: str) -> dict[str, ColumnSchema]:
+        """Return column metadata, or an empty mapping when the table is missing.
+
+        Raise NotImplementedError when the database cannot inspect this table kind;
+        raise other errors when an inspection that should be complete fails.
+        """
+        ...
 
 
 class DatabaseAdapter(Protocol):

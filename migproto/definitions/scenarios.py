@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..core.config import VENDOR, WORKTREES
+from ..databases.base import ColumnSchema
 from . import migration
 from .merge_data import seed_groups
 
@@ -47,6 +48,8 @@ class Scenario:
     not_null: tuple[str, ...] = ()
     absent_after_contract: tuple[str, ...] = ()
     present_after_contract: tuple[str, ...] = ()
+    # Declared columns verified against database metadata after a plan completes.
+    final_schema: dict[str, ColumnSchema] = field(default_factory=dict)
     new_app_note_ops: bool = True
     rename_hooks: bool = False
     tags: tuple[str, ...] = field(default=())
@@ -124,7 +127,9 @@ SCENARIOS: dict[str, Scenario] = {s.id: s for s in [
                   "state_only": Variant("add-required-column/state-only",
                                         "0107_user_marketing_opt_in")},
         cases=RENAME_CASES, not_null=("marketing_opt_in",),
-        present_after_contract=("marketing_opt_in",), tags=("A4",),
+        present_after_contract=("marketing_opt_in",),
+        final_schema={"marketing_opt_in": ColumnSchema(type="boolean", nullable=False)},
+        tags=("A4",),
     ),
     Scenario(
         id="drop-column", title="A3: drop a column the new code no longer uses (User.note)",
@@ -158,7 +163,9 @@ SCENARIOS: dict[str, Scenario] = {s.id: s for s in [
                                         "0107_user_marketing_opt_in")},
         cases=RENAME_CASES, not_null=("marketing_opt_in",),
         not_null_phases=("backfill", "deploy", "contract"),
-        present_after_contract=("marketing_opt_in",), tags=("A5",),
+        present_after_contract=("marketing_opt_in",),
+        final_schema={"marketing_opt_in": ColumnSchema(type="boolean", nullable=False)},
+        tags=("A5",),
     ),
     Scenario(
         id="add-table", title="D2: add a new table",

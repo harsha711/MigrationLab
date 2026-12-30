@@ -17,6 +17,7 @@ from migproto.core.runlog import RunLog
 from migproto.definitions import scenarios
 from migproto.runner import record_checks, staged
 from migproto.databases.postgresql.adapter import PostgresAdapter
+from migproto.databases.base import ColumnSchema
 from migproto.runner.migration_engine import DjangoMigrationEngine
 
 RUN_DB = "migproto_run_fake"
@@ -53,6 +54,8 @@ class World:
         self.old_up, self.renamed, self.lost = False, False, False
         self.rowcounts = [100, 0]
         self.sql_error = None
+        self.final_schema = {"marketing_opt_in": ColumnSchema("boolean", False)}
+        self.schema_error = None
 
     def run_guarded(self, dbname, statements):
         self.trace.append(("sql", dbname, tuple(statements)))
@@ -66,6 +69,12 @@ class World:
     def columns(self, dbname, table):
         self.trace.append(("columns", dbname, table))
         return ["id", "customer_note"] if self.renamed else ["id", "note", "customer_note"]
+
+    def column_schema(self, dbname, table):
+        self.trace.append(("column_schema", dbname, table))
+        if self.schema_error:
+            raise self.schema_error
+        return self.final_schema
 
     def manage(self, version, args, dbname, log_path=None):
         self.trace.append(("manage", version, tuple(args), dbname))
@@ -117,7 +126,8 @@ def world(monkeypatch):
     monkeypatch.setattr(staged.time, "sleep", lambda s: None)
     monkeypatch.setattr(staged.checks.Context, "create",
                         lambda *a, **k: SimpleNamespace(expected={1: "a note"}))
-    for name in ("snapshot_columns", "app_smoke", "preservation", "columns_agree", "run_case"):
+    for name in ("snapshot_columns", "app_smoke", "preservation", "columns_agree", "run_case",
+                 "not_null"):
         monkeypatch.setattr(staged.checks, name, lambda *a, **k: True)
     return w
 
@@ -126,9 +136,66 @@ def world(monkeypatch):
 def run(world, tmp_path):
     def go(*stages, **kw):
         log = RunLog("t", root=tmp_path)
-        result = staged.run(log, plan(*stages), None, scenario="rename-note", **kw)
+        scenario = kw.pop("scenario", "rename-note")
+        result = staged.run(log, plan(*stages), None, scenario=scenario, **kw)
         return result, {c["name"]: c for c in log.checks}
     return go
+
+
+def test_declared_final_schema_passes_for_required_boolean(world, run):
+    result, checks = run({**DEPLOY, "migration": "apply"}, RETIRE,
+                         scenario="add-required-column", database=world)
+    check = checks["post_contract.final_schema"]
+    assert result["ok"]
+    assert check["outcome"] == "pass"
+    assert check["expected"] == {"table": "account_user", "columns": {
+        "marketing_opt_in": {"type": "boolean", "nullable": False}}}
+    assert check["observed"]["columns"] == {
+        "marketing_opt_in": {"type": "boolean", "nullable": False}}
+    assert ("column_schema", RUN_DB, "account_user") in world.trace
+
+
+@pytest.mark.parametrize(("column", "difference"), [
+    (ColumnSchema("boolean", True), "nullability_mismatch"),
+    (ColumnSchema("integer", False), "type_mismatch"),
+])
+def test_declared_final_schema_rejects_incompatible_columns(world, run, column, difference):
+    world.final_schema = {"marketing_opt_in": column}
+    result, checks = run({**DEPLOY, "migration": "apply"}, RETIRE,
+                         scenario="add-required-column", database=world)
+    check = checks["post_contract.final_schema"]
+    assert not result["ok"]
+    assert check["outcome"] == "fail"
+    assert check["observed"][difference] == ["marketing_opt_in"]
+
+
+def test_declared_final_schema_rejects_missing_column(world, run):
+    world.final_schema = {}
+    result, checks = run({**DEPLOY, "migration": "apply"}, RETIRE,
+                         scenario="add-required-column", database=world)
+    check = checks["post_contract.final_schema"]
+    assert not result["ok"]
+    assert check["outcome"] == "fail"
+    assert check["observed"]["missing"] == ["marketing_opt_in"]
+    assert check["observed"]["columns"]["marketing_opt_in"] == {
+        "type": None, "nullable": None}
+
+
+@pytest.mark.parametrize(("problem", "reason"), [
+    (NotImplementedError("private database details"), "column schema is unsupported"),
+    (RuntimeError("private database details"), "column schema inspection failed (RuntimeError)"),
+    (None, "column schema metadata is incomplete"),
+])
+def test_unavailable_final_schema_is_not_checked_and_cannot_pass(world, run, problem, reason):
+    world.schema_error = problem
+    world.final_schema = None
+    result, checks = run({**DEPLOY, "migration": "apply"}, RETIRE,
+                         scenario="add-required-column", database=world)
+    check = checks["post_contract.final_schema"]
+    assert not result["ok"]
+    assert check["outcome"] == "error"
+    assert check["error"] == f"not checked: {reason}"
+    assert check["observed"] == {"table": "account_user", "columns": None}
 
 
 def migrate(target):

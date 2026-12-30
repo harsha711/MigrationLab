@@ -1,6 +1,7 @@
 """The PostgreSQL implementation of `migproto.databases.base.DatabaseAdapter`."""
 
 from . import db, schema
+from ..base import ColumnSchema
 
 
 class PostgresAdapter:
@@ -11,6 +12,10 @@ class PostgresAdapter:
 
     def columns(self, dbname: str, table: str) -> list[str]:
         return db.columns(dbname, table)
+
+    def column_schema(self, dbname: str, table: str) -> dict[str, ColumnSchema]:
+        from . import records
+        return records.column_schema(dbname, table)
 
     def schema_objects(self, dbname: str, ignore_tables: tuple[str, ...] = ()) -> dict[str, str]:
         return schema.schema_objects(dbname, ignore_tables)

@@ -7,6 +7,7 @@ Status: implemented 2026-12-27. The [schema comparison](#state-only-migrations) 
 | Interface | Operations | Reference implementation |
 |---|---|---|
 | `DatabaseAdapter` | `run_guarded`, `columns`, `schema_objects` | `PostgresAdapter`, a thin layer over [`db.py`](../../migproto/databases/postgresql/db.py) and [`schema.py`](../../migproto/databases/postgresql/schema.py) |
+| `ColumnSchemaReader` | `column_schema` | `PostgresAdapter` reads declared types and nullability for ordinary and partitioned tables in `public` |
 | `MigrationEngine` | `sqlmigrate`, `apply_migration`, `reverse_to_previous` | `DjangoMigrationEngine`, built from a `manage.py` function, an app label and one previous migration |
 
 **Default.** `staged.run` uses PostgreSQL and the Django migrations of the scenario's application unless Python code passes `database=` or `migrations=`. The CLI, `runner_api.execute_plan` and agents cannot select a backend.
@@ -16,6 +17,14 @@ Status: implemented 2026-12-27. The [schema comparison](#state-only-migrations) 
 - Stage order, mandatory checks, the retirement gate and verdicts.
 - Creating and dropping run databases. The name guard applies whichever adapter is passed.
 - Deciding whether a connection was lost and when a repeated backfill has finished.
+
+## Final column requirements
+
+The `add-required-column` and `backfill-then-required` Saleor scenarios both require `account_user.marketing_opt_in` to end as a Boolean column declared `NOT NULL`. The runner compares the final catalog metadata with this requirement after all stages complete. The checks for null values in existing rows still run at the phases listed by each scenario.
+
+A backend that can read column metadata implements [`ColumnSchemaReader`](../../migproto/databases/base.py). The reader returns a column's type and whether the column is declared nullable. An empty mapping means the requested table has no columns to report. A missing required column, a different type or different nullability fails the check. When the backend cannot provide the evidence, the required check records an error with a “not checked” reason.
+
+This covers column type and explicit nullability. Defaults, uniqueness, foreign keys and other constraints still need dedicated checks. PostgreSQL reports types using its catalog names. Agreement on type names across vendors will need tests with a second backend.
 
 ## State-only migrations
 

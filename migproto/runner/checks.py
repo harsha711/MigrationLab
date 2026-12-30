@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from ..apps.saleor import seed
 from ..apps.saleor.saleor_app import AppServer, OpResult
 from ..databases.postgresql import db
+from ..databases.base import ColumnSchema, ColumnSchemaReader
 from ..core.runlog import MANUAL, RunLog
 
 # Manually authored catalogue (provenance: manual). Steps use user labels; the
@@ -330,6 +331,60 @@ def columns_after_contract(ctx: Context, stage: str, present: tuple[str, ...],
                          app_version="database",
                          expected={"present": list(present), "absent": list(absent)},
                          observed={"missing": missing, "still_present": lingering})
+
+
+def final_column_schema(log: RunLog, database, dbname: str, table: str,
+                        expected: dict[str, ColumnSchema]) -> bool:
+    """Compare declared final column types and nullability with database metadata.
+
+    This is deliberately independent of row contents: a nullable column remains nullable
+    even when every current row happens to contain a value.
+    """
+    name = "post_contract.final_schema"
+    wanted = {"table": table, "columns": {
+        column: {"type": schema.type, "nullable": schema.nullable}
+        for column, schema in expected.items()
+    }}
+
+    def unavailable(reason: str) -> bool:
+        return log.check(name, False, app_version="database", check_type="execution",
+                         outcome="error", error=reason, expected=wanted,
+                         observed={"table": table, "columns": None})
+
+    if not isinstance(database, ColumnSchemaReader):
+        return unavailable("not checked: column schema is unsupported")
+    try:
+        actual = database.column_schema(dbname, table)
+    except NotImplementedError:
+        return unavailable("not checked: column schema is unsupported")
+    except Exception as exc:
+        # Keep server details out of records while preserving the failure category.
+        reason = f"not checked: column schema inspection failed ({type(exc).__name__})"
+        return unavailable(reason)
+
+    if not isinstance(actual, dict) or any(
+        not isinstance(column, ColumnSchema) or not isinstance(column.type, str)
+        or not isinstance(column.nullable, bool)
+        for column_name, column in actual.items() if column_name in expected
+    ):
+        return unavailable("not checked: column schema metadata is incomplete")
+
+    observed = {
+        column: ({"type": actual[column].type, "nullable": actual[column].nullable}
+                 if column in actual else {"type": None, "nullable": None})
+        for column in expected
+    }
+    missing = [column for column in expected if column not in actual]
+    mismatched_type = [column for column in expected
+                       if column in actual and actual[column].type != expected[column].type]
+    mismatched_nullability = [column for column in expected
+                              if column in actual and
+                              actual[column].nullable != expected[column].nullable]
+    return log.check(name, not missing and not mismatched_type and not mismatched_nullability,
+                     app_version="database", expected=wanted,
+                     observed={"table": table, "columns": observed, "missing": missing,
+                               "type_mismatch": mismatched_type,
+                               "nullability_mismatch": mismatched_nullability})
 
 
 def snapshot_columns(ctx: Context, columns: tuple[str, ...]) -> None:

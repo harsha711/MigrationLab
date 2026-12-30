@@ -4,7 +4,39 @@ import hashlib
 
 from psycopg import sql
 
+from ..base import ColumnSchema
 from . import db
+
+
+def column_schema(dbname: str, table: str) -> dict[str, ColumnSchema]:
+    """Read explicit type and nullability metadata for a public table."""
+    rows = db.query(
+        dbname,
+        "SELECT c.relkind, a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), "
+        "a.attnotnull FROM pg_catalog.pg_class c "
+        "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+        "LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid "
+        "AND a.attnum > 0 AND NOT a.attisdropped "
+        "WHERE n.nspname = 'public' AND c.relname = %s ORDER BY a.attnum",
+        (table,),
+    )
+    if not rows:
+        return {}
+    if any(len(row) != 4 or row[0] is None for row in rows):
+        raise RuntimeError(f"incomplete catalog lookup for public table {table!r}")
+    kinds = {row[0] for row in rows}
+    if len(kinds) != 1:
+        raise RuntimeError(f"incomplete catalog lookup for public table {table!r}")
+    if kinds.pop() not in ("r", "p"):
+        raise NotImplementedError(f"public relation {table!r} is not a regular or partitioned table")
+    columns = {}
+    for _, name, type_name, not_null in rows:
+        if name is None and type_name is None and not_null is None:
+            continue  # A valid regular table can have no user columns.
+        if name is None or type_name is None or not_null is None:
+            raise RuntimeError(f"incomplete column catalog data for public table {table!r}")
+        columns[name] = ColumnSchema(type=type_name, nullable=not not_null)
+    return columns
 
 
 def inspect_table(dbname: str, table: str) -> dict:

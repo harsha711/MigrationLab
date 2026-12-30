@@ -3,7 +3,73 @@ import hashlib
 import pytest
 from psycopg import errors
 
-from migproto.databases.postgresql import records
+from migproto.databases.base import ColumnSchema
+from migproto.databases.postgresql import db, records
+
+
+def test_column_schema_catalog_shape_and_binding(monkeypatch):
+    table = 'Odd"Table'
+    calls = []
+
+    def query(dbname, statement, params):
+        calls.append((dbname, statement, params))
+        return [("r", "id", "bigint", True), ("r", "note", "character varying(17)", False)]
+
+    monkeypatch.setattr(records.db, "query", query)
+    assert records.column_schema("migproto_run_support", table) == {
+        "id": ColumnSchema("bigint", False),
+        "note": ColumnSchema("character varying(17)", True),
+    }
+    assert [call[2] for call in calls] == [(table,)]
+    assert all(call[0] == "migproto_run_support" for call in calls)
+    assert "pg_catalog.format_type(a.atttypid, a.atttypmod)" in calls[0][1]
+    assert "a.attnotnull" in calls[0][1]
+    assert "LEFT JOIN pg_catalog.pg_attribute" in calls[0][1]
+
+
+def test_column_schema_missing_table_is_empty(monkeypatch):
+    monkeypatch.setattr(records.db, "query", lambda *args: [])
+    assert records.column_schema("migproto_run_support", "absent") == {}
+
+
+def test_column_schema_zero_column_table_is_empty(monkeypatch):
+    monkeypatch.setattr(records.db, "query", lambda *args: [("r", None, None, None)])
+    assert records.column_schema("migproto_run_support", "empty") == {}
+
+
+@pytest.mark.parametrize("relkind", ["v", "m", "f", "S"])
+def test_column_schema_unsupported_relation(monkeypatch, relkind):
+    monkeypatch.setattr(records.db, "query", lambda *args: [(relkind, None, None, None)])
+    with pytest.raises(NotImplementedError):
+        records.column_schema("migproto_run_support", "unsupported")
+
+
+@pytest.mark.parametrize("result", [[("r", "id", None, False)], [("r", "id", "integer", None)]])
+def test_column_schema_rejects_incomplete_catalog(monkeypatch, result):
+    monkeypatch.setattr(records.db, "query", lambda *args: result)
+    with pytest.raises(RuntimeError, match="catalog"):
+        records.column_schema("migproto_run_support", "support_case")
+
+
+@pytest.mark.postgres
+def test_column_schema_tracks_actual_set_not_null():
+    dbname = db.new_run_db("column_schema", template=None)
+    try:
+        with db.connect(dbname) as conn:
+            conn.execute("CREATE TABLE public.schema_probe (id integer, note text)")
+            conn.execute("INSERT INTO public.schema_probe VALUES (1, 'present')")
+        assert records.column_schema(dbname, "schema_probe") == {
+            "id": ColumnSchema("integer", True), "note": ColumnSchema("text", True),
+        }
+        assert db.query(dbname, "SELECT count(*) FROM public.schema_probe WHERE id IS NULL") == [(0,)]
+        with db.connect(dbname) as conn:
+            conn.execute("ALTER TABLE public.schema_probe ALTER COLUMN id SET NOT NULL")
+            with pytest.raises(errors.NotNullViolation):
+                conn.execute("INSERT INTO public.schema_probe VALUES (NULL, 'later')")
+        assert records.column_schema(dbname, "schema_probe")["id"] == ColumnSchema("integer", False)
+        assert records.column_schema(dbname, "missing_probe") == {}
+    finally:
+        db.drop(dbname)
 
 
 @pytest.mark.parametrize(("table", "relation"), [
