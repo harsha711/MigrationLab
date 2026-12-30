@@ -1,4 +1,5 @@
 """Turning saved reviews into Langfuse spans. No network."""
+
 import json
 import sys
 from pathlib import Path
@@ -53,6 +54,58 @@ def test_local_paths_are_replaced_and_private_words_stop_the_upload():
     export_traces.refuse_private(text, ["jane", "sk-secret"])
     with pytest.raises(SystemExit):
         export_traces.refuse_private("signed Jane", ["jane"])
+
+
+@pytest.fixture
+def langfuse(monkeypatch, tmp_path):
+    """Uploads go to a list. `upload(*texts)` sends one review per reply text."""
+    posts = []
+
+    class Reply:
+        def json(self):
+            return {"data": [{"id": "project"}]}
+
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setattr(export_traces.requests, "get", lambda *a, **k: Reply())
+    monkeypatch.setattr(export_traces.requests, "post",
+                        lambda url, json, **k: posts.append(json) or Reply())
+    monkeypatch.setattr(export_traces.getpass, "getuser", lambda: "janedoe")
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-fake")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-fake")
+    monkeypatch.setenv("LANGFUSE_BASE_URL", "http://langfuse.test")
+    ledger = tmp_path / "uploaded.json"
+
+    def upload(*texts):
+        reviews = []
+        for n, text in enumerate(texts):
+            review = evals.read_review(solo_run(tmp_path / f"{len(posts)}-{n}"))
+            review["run_id"] = f"run-{n}"
+            review["calls"][0]["response"] = text
+            reviews.append(review)
+        export_traces.upload(reviews, ledger)
+    return upload, posts, ledger
+
+
+@pytest.mark.parametrize("private", ["signed JaneDoe", "key sk-fake"])
+def test_one_private_word_stops_the_whole_upload(langfuse, private):
+    upload, posts, ledger = langfuse
+    with pytest.raises(SystemExit, match="not uploaded"):
+        upload("fine", private)
+    assert posts == [] and not ledger.exists()   # not even the clean review before it
+
+
+def test_an_upload_sends_cleaned_text_once(langfuse):
+    upload, posts, ledger = langfuse
+    upload(f"see {export_traces.ROOT}/vendor/x.py and {Path.home()}/y")
+    sent = json.dumps(posts)
+    assert "see <repo>/vendor/x.py and ~/y" in sent
+    assert str(export_traces.ROOT) not in sent and str(Path.home()) not in sent
+    assert list(json.loads(ledger.read_text())) == ["run-0"]
+    before = len(posts)
+    upload("again")
+    assert len(posts) == before
 
 
 def test_batches_stay_under_the_size_limit():
