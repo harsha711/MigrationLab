@@ -15,6 +15,7 @@ research/scenarios/proposals/manual/scenarios/<id>.json; neither may be shown to
 """
 
 import re
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -305,40 +306,79 @@ SCENARIOS: dict[str, Scenario] = {s.id: s for s in [
 
 DEFAULT = "rename-note"
 
-_TICKETS_BINDING = migration.NullableTextRename(
-    app="tickets", table="tickets_ticket", key="id", source="memo", target="internal_memo",
-)
+
+@dataclass(frozen=True)
+class _TicketsBinding:
+    rename: migration.NullableTextRename
+    scenario: Scenario
 
 
-def _tickets_rename_memo(rename: migration.NullableTextRename) -> Scenario:
-    return Scenario(
-        id="tickets-rename-memo",
+def _tickets_binding(
+    scenario_id: str,
+    rename: migration.NullableTextRename,
+    description: str,
+    old_version: str,
+    variants: dict[str, Variant],
+) -> _TicketsBinding:
+    scenario = Scenario(
+        id=scenario_id,
         title=f"Tickets: rename {rename.source} to {rename.target}",
         app_id=rename.app,
-        change={"description": f"Rename the Ticket.{rename.source} field to {rename.target}.",
+        change={"description": description,
                 "table": rename.table, "old_column": rename.source, "new_column": rename.target},
-        old_version="tickets-old",
-        variants={"state_only": Variant("tickets-new", "0002_rename_memo"),
-                  "apply": Variant("tickets-immediate", "0002_rename_memo")},
+        old_version=old_version,
+        variants=variants,
         cases=("old_write_new_read", "new_write_old_read", "old_create_new_read",
                "new_create_old_read"),
         preserve=(rename.source, rename.target),
         present_after_contract=(rename.target,),
         absent_after_contract=(rename.source,),
     )
+    return _TicketsBinding(rename, scenario)
 
 
-_TICKETS_RENAME_MEMO = _tickets_rename_memo(_TICKETS_BINDING)
+_TICKETS_BINDINGS = {binding.scenario.id: binding for binding in (
+    _tickets_binding(
+        "tickets-rename-memo",
+        migration.NullableTextRename(
+            app="tickets", table="tickets_ticket", key="id", source="memo", target="internal_memo",
+        ),
+        description="Rename the Ticket.memo field to internal_memo.",
+        old_version="tickets-old",
+        variants={"state_only": Variant("tickets-new", "0002_rename_memo"),
+                  "apply": Variant("tickets-immediate", "0002_rename_memo")},
+    ),
+    _tickets_binding(
+        "tickets-rename-description",
+        migration.NullableTextRename(
+            app="tickets", table="support_case", key="case_id", source="description",
+            target="details",
+        ),
+        description="Rename support_case.description to details, keeping the Tickets API.",
+        old_version="cases-old",
+        variants={"state_only": Variant("cases-new", "0002_rename_description")},
+    ),
+)}
+
+
+def ticket_rename(scenario_id: str) -> migration.NullableTextRename:
+    """Return the approved rename mapping for a Tickets scenario."""
+    return _TICKETS_BINDINGS[scenario_id].rename
 
 
 def load_migration(path: str | Path) -> tuple[Scenario, dict]:
     """Compile a declaration against the registered app versions and checks."""
     rename, data = migration.load(path)
-    if rename.app != _TICKETS_BINDING.app:
+    if rename.app != "tickets":
         raise ValueError(f"no registered migration binding for app {rename.app!r}")
-    if rename != _TICKETS_BINDING:
-        raise ValueError("Tickets only supports tickets_ticket.memo -> internal_memo with key id")
-    return _tickets_rename_memo(rename), data
+    for binding in _TICKETS_BINDINGS.values():
+        if rename == binding.rename:
+            return get_staged(binding.scenario.id), data
+    supported = "; ".join(
+        f"{approved.table}.{approved.source} -> {approved.target} with key {approved.key}"
+        for approved in (binding.rename for binding in _TICKETS_BINDINGS.values())
+    )
+    raise ValueError(f"Tickets only supports {supported}")
 
 
 # Register every variant worktree (rename-note's are already in config.WORKTREES).
@@ -360,8 +400,9 @@ def get(scenario_id: str | None) -> Scenario:
 
 def get_staged(scenario_id: str | None) -> Scenario:
     """Look up a scenario available for direct staged execution."""
-    if scenario_id == _TICKETS_RENAME_MEMO.id:
-        return _TICKETS_RENAME_MEMO
+    if scenario_id in _TICKETS_BINDINGS:
+        # A frozen Scenario still contains mutable change and variant dictionaries.
+        return deepcopy(_TICKETS_BINDINGS[scenario_id].scenario)
     return get(scenario_id)
 
 

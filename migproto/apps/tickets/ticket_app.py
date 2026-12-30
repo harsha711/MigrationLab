@@ -26,9 +26,21 @@ SOURCES = {
     "tickets-old": ("old",),
     "tickets-new": ("new",),
     "tickets-immediate": ("new", "immediate"),
+    "cases-old": ("old", "cases"),
+    "cases-new": ("new", "cases"),
+}
+VERSION_SETTINGS = {
+    "tickets-immediate": "immediate_settings",
+    "cases-old": "cases_old_settings",
+    "cases-new": "cases_new_settings",
 }
 FIELDS = {"tickets-old": "memo", "tickets-new": "internal_memo",
-          "tickets-immediate": "internal_memo"}
+          "tickets-immediate": "internal_memo", "cases-old": "memo",
+          "cases-new": "internal_memo"}
+SEED_INSERTS = {
+    "tickets-old": "INSERT INTO tickets_ticket (memo) VALUES (%s)",
+    "cases-old": "INSERT INTO support_case (description) VALUES (%s)",
+}
 SEED_MEMOS = ("Call back on Monday", None, "", "Zürich ☕ 東京", "first line\nsecond line",
               "  padded  ", "it's \"quoted\" \\ 100%", "Refund approved")
 KEPT_ENV = ("PATH", "HOME", "LANG", "TMPDIR", "SYSTEMROOT")
@@ -53,7 +65,7 @@ def _env(version: str, dbname: str) -> dict:
     env = {k: os.environ[k] for k in KEPT_ENV if k in os.environ}
     overlays = _sources(version)[1:]
     env.update(
-        DJANGO_SETTINGS_MODULE="immediate_settings" if overlays else "settings",
+        DJANGO_SETTINGS_MODULE=VERSION_SETTINGS.get(version, "settings"),
         PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1", PYTHONUTF8="1",
         TICKETS_DB_NAME=dbname, TICKETS_DB_HOST=PG_HOST, TICKETS_DB_PORT=str(PG_PORT),
         TICKETS_DB_USER=PG_USER, TICKETS_DB_PASSWORD=PG_PASSWORD,
@@ -236,17 +248,18 @@ class TicketServer:
 
 
 @contextmanager
-def seed_template() -> Iterator[str]:
+def seed_template(old_version: str = "tickets-old") -> Iterator[str]:
     """A fresh seeded database at the old schema, to clone run databases from. Always dropped."""
+    if old_version not in SEED_INSERTS:
+        raise TicketError(f"cannot seed tickets version {old_version!r}")
     dbname = db.new_run_db("tickets_seed", template=None)
     db.guard_target(PG_HOST, dbname)
     try:
-        proc = manage("tickets-old", ["migrate", "--noinput"], dbname)
+        proc = manage(old_version, ["migrate", "--noinput"], dbname)
         if proc.returncode:
             raise TicketError(f"tickets seed migration failed: {proc.stderr[-2000:]}")
         with db.connect(dbname) as conn, conn.cursor() as cur:
-            cur.executemany("INSERT INTO tickets_ticket (memo) VALUES (%s)",
-                            [(memo,) for memo in SEED_MEMOS])
+            cur.executemany(SEED_INSERTS[old_version], [(memo,) for memo in SEED_MEMOS])
         yield dbname
     finally:
         db.drop(dbname)

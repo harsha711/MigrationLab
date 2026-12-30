@@ -1,0 +1,39 @@
+{
+  "plan_id": "tickets-description-copy-without-sync",
+  "summary": "Copy existing descriptions but leave subsequent writes isolated.",
+  "stages": [
+    {
+      "id": "expand",
+      "kind": "sql",
+      "phase": "expand",
+      "sql": [
+        "ALTER TABLE support_case ADD COLUMN details text"
+      ]
+    },
+    {
+      "id": "backfill",
+      "kind": "sql",
+      "phase": "backfill",
+      "sql": [
+        "UPDATE support_case SET details = description WHERE details IS DISTINCT FROM description"
+      ]
+    },
+    {
+      "id": "deploy_new",
+      "kind": "deploy_new",
+      "migration": "state_only"
+    },
+    {
+      "id": "retire_old",
+      "kind": "retire_old"
+    },
+    {
+      "id": "contract",
+      "kind": "sql",
+      "phase": "contract",
+      "sql": [
+        "ALTER TABLE support_case DROP COLUMN description"
+      ]
+    }
+  ]
+}

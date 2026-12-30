@@ -1,13 +1,13 @@
 """Ticket checks against an in-memory table and fake applications. No database or HTTP."""
 
 import copy
-import sys
-from types import ModuleType, SimpleNamespace
+from dataclasses import replace
 
 import pytest
 
-from migproto.apps import tickets
-from migproto.apps.tickets import ticket_checks as tc
+from migproto.apps.tickets import ticket_checks
+from migproto.databases.postgresql import db
+from migproto.runner import record_checks as tc
 from migproto.definitions import plans, scenarios
 from migproto.core.runlog import RunLog
 
@@ -30,17 +30,14 @@ def plan(*stages):
 
 
 def scenario(**changes):
-    fields = dict(
-        id="tickets-rename-memo", app_id="tickets", old_version="tickets-old",
-        change={"table": "tickets_ticket"},
-        variants={"state_only": SimpleNamespace(version="tickets-new", migration="0002_rename_memo"),
-                  "apply": SimpleNamespace(version="tickets-immediate",
-                                           migration="0002_rename_memo")},
-        cases=("old_write_new_read", "new_write_old_read", "old_create_new_read",
-               "new_create_old_read"),
-        preserve=("memo", "internal_memo"), present_after_contract=("internal_memo",),
-        absent_after_contract=("memo",))
-    return SimpleNamespace(**{**fields, **changes})
+    return replace(scenarios.get_staged("tickets-rename-memo"), **changes)
+
+
+def start(log, version, servers):
+    sc = scenario()
+    reader = ticket_checks.TicketRecords(scenarios.ticket_rename(sc.id))
+    sources = {"old": "hash-" + sc.old_version, "new": "hash-" + version}
+    return tc.start(log, "run_db", sc, version, servers, "tickets_seed", reader, sources)
 
 
 class Table:
@@ -74,6 +71,8 @@ class Table:
             row.update({c: value for c in row})
 
     def query(self, dbname, sql, params=None):
+        if not isinstance(sql, str):
+            sql = sql.as_string()
         if "information_schema" in sql:
             return [(c, t, n, None) for c, (t, n) in self.columns.items()]
         if "indisprimary" in sql:
@@ -82,9 +81,9 @@ class Table:
             return []
         if "django_migrations" in sql:
             return [("0001_initial",)]
-        column = sql.split()[2]
+        column = sql.split()[2].strip('"')
         if column not in self.columns:
-            raise tc.db.psycopg.errors.UndefinedColumn(f'column "{column}" does not exist')
+            raise db.psycopg.errors.UndefinedColumn(f'column "{column}" does not exist')
         return [(pk, row[column]) for pk, row in sorted(self.rows.items())]
 
 
@@ -112,16 +111,11 @@ class Server:
 class Run:
     def __init__(self, tmp_path, monkeypatch, seed=SEED, version="tickets-new", table=None):
         self.table = table or Table(seed)
-        monkeypatch.setattr(tc.db, "query", self.table.query)
-        app = ModuleType("migproto.apps.tickets.ticket_app")
-        app.source_hash = lambda v: f"hash-{v}"
-        monkeypatch.setitem(sys.modules, "migproto.apps.tickets.ticket_app", app)
-        monkeypatch.setattr(tickets, "ticket_app", app, raising=False)
+        monkeypatch.setattr(db, "query", self.table.query)
         self.log = RunLog("tickets", tmp_path)
         self.old = Server(self.table, "memo", True)
         self.new = Server(self.table, "internal_memo")
-        self.ctx = tc.start(self.log, "run_db", scenario(), version,
-                            {"old": self.old, "new": self.new}, "tickets_seed")
+        self.ctx = start(self.log, version, {"old": self.old, "new": self.new})
 
     def expand(self, sync=True):
         self.table.add()
@@ -170,11 +164,25 @@ def make(tmp_path, monkeypatch):
 ])
 @pytest.mark.parametrize("tests", [None, {"checks": []}, {"checks": [], "provenance": "manual"}])
 def test_supported_plans(stages, tests):
-    tc.validate(scenario(), plan(*stages), tests)
+    ticket_checks.validate(scenario(), plan(*stages), tests)
 
 
 def test_the_declared_scenario_is_supported():
-    tc.validate(scenarios.get_staged("tickets-rename-memo"), plan(*STAGED), None)
+    ticket_checks.validate(scenarios.get_staged("tickets-rename-memo"), plan(*STAGED), None)
+
+
+def test_changes_to_a_loaded_mapping_cannot_change_the_registered_requirement():
+    sc = scenarios.get_staged("tickets-rename-description")
+    sc.change["old_column"] = "memo"
+    with pytest.raises(plans.PlanError, match="registered"):
+        ticket_checks.validate(sc, plan(*STAGED), None)
+    assert scenarios.get_staged(sc.id).change["old_column"] == "description"
+
+
+def test_state_only_mapping_refuses_immediate_deployment():
+    sc = scenarios.get_staged("tickets-rename-description")
+    with pytest.raises(plans.PlanError, match="does not support apply"):
+        ticket_checks.validate(sc, plan(APPLY, RETIRE), None)
 
 
 @pytest.mark.parametrize("changes", [
@@ -187,7 +195,7 @@ def test_the_declared_scenario_is_supported():
 ])
 def test_changed_or_shortened_scenario_is_refused(changes):
     with pytest.raises(plans.PlanError):
-        tc.validate(scenario(**changes), plan(*STAGED), None)
+        ticket_checks.validate(scenario(**changes), plan(*STAGED), None)
 
 
 @pytest.mark.parametrize("stages", [
@@ -199,7 +207,7 @@ def test_changed_or_shortened_scenario_is_refused(changes):
 ])
 def test_unsupported_plan_is_refused(stages):
     with pytest.raises(plans.PlanError):
-        tc.validate(scenario(), plan(*stages), None)
+        ticket_checks.validate(scenario(), plan(*stages), None)
 
 
 @pytest.mark.parametrize("tests", [
@@ -208,7 +216,7 @@ def test_unsupported_plan_is_refused(stages):
 ])
 def test_extra_checks_are_refused(tests):
     with pytest.raises(plans.PlanError):
-        tc.validate(scenario(), plan(*STAGED), tests)
+        ticket_checks.validate(scenario(), plan(*STAGED), tests)
 
 
 # --- complete runs ----------------------------------------------------------------------------
@@ -218,7 +226,7 @@ def test_correct_staged_run_passes_every_mandatory_check(make):
     assert tc.finish(run.ctx) is True
     assert run.outcomes() == {}
     counts = run.log.checks[-1]["observed"]["counts"]
-    assert set(counts) == {*tc.MANDATORY, "new_after_contract"} and min(counts.values()) > 0
+    assert set(counts) == {*tc.mandatory(run.ctx.reader.rename), "new_after_contract"} and min(counts.values()) > 0
     assert {None, ""} < set(run.ctx.expected.values())
     assert {pk: run.table.rows[pk]["internal_memo"] for pk in SEED} == SEED
 
@@ -383,7 +391,7 @@ def test_create_must_return_a_new_id(make, returned):
 def test_different_start_snapshot_is_an_error(make):
     run = make()
     run.log.start_states["other/a1"] = "tickets:other"
-    tc.start(run.log, "run_db", scenario(), "tickets-new", run.ctx.servers, "tickets_seed")
+    start(run.log, "tickets-new", run.ctx.servers)
     assert run.outcomes()["start_state.equivalent"] == "error"
 
 
@@ -391,7 +399,7 @@ def test_lost_database_connection_is_not_a_plan_failure(make, monkeypatch):
     run = make()
 
     def lost(*_):
-        raise tc.db.psycopg.OperationalError("connection lost")
-    monkeypatch.setattr(tc.db, "query", lost)
-    with pytest.raises(tc.db.psycopg.OperationalError):
+        raise db.psycopg.OperationalError("connection lost")
+    monkeypatch.setattr(db, "query", lost)
+    with pytest.raises(db.psycopg.OperationalError):
         tc.after_sql(run.ctx, EXPAND)

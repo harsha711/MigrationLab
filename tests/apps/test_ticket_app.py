@@ -222,6 +222,21 @@ def test_manage_returns_output_and_isolates_the_environment(app, tmp_path, monke
     assert "# exit=3" in logged and "café" in logged
 
 
+@pytest.mark.parametrize("version, settings, directory, field", [
+    ("cases-old", "cases_old_settings", "old", "memo"),
+    ("cases-new", "cases_new_settings", "new", "internal_memo"),
+])
+def test_case_versions_use_the_overlay_and_existing_api(version, settings, directory, field):
+    assert ticket_app._sources(version) == [
+        ticket_app.APP_DIR / directory,
+        ticket_app.APP_DIR / "cases",
+    ]
+    env = ticket_app._env(version, DB)
+    assert env["DJANGO_SETTINGS_MODULE"] == settings
+    assert env["PYTHONPATH"] == str(ticket_app.APP_DIR / "cases")
+    assert ticket_app.FIELDS[version] == field
+
+
 def test_manage_timeout_and_missing_environment_are_explicit(app, tmp_path, monkeypatch):
     app("hang")
     started = time.monotonic()
@@ -248,7 +263,7 @@ def test_source_hash_covers_what_each_version_runs(tmp_path, monkeypatch):
     shutil.copytree(ticket_app.APP_DIR, copy,
                     ignore=shutil.ignore_patterns(".venv", "__pycache__"))
     before = {v: ticket_app.source_hash(v) for v in ticket_app.SOURCES}
-    assert len(set(before.values())) == 3 and all(len(h) == 64 for h in before.values())
+    assert len(set(before.values())) == len(before) and all(len(h) == 64 for h in before.values())
     monkeypatch.setattr(ticket_app, "APP_DIR", copy)
 
     def changed():
@@ -262,14 +277,16 @@ def test_source_hash_covers_what_each_version_runs(tmp_path, monkeypatch):
     (copy / "immediate" / "extra.py").write_text("")
     assert changed() == {"tickets-immediate"}
     (copy / "new" / "extra.py").write_text("")
-    assert changed() == {"tickets-new", "tickets-immediate"}
+    assert changed() == {"tickets-new", "tickets-immediate", "cases-new"}
+    (copy / "cases" / "extra.py").write_text("")
+    assert changed() == {"tickets-new", "tickets-immediate", "cases-new", "cases-old"}
     (copy / "requirements.lock").write_text("")
     assert changed() == set(before)
 
 
 def test_application_sources_parse_and_use_only_django_and_the_standard_library():
-    allowed = {"settings", "tickets", "django"} | sys.stdlib_module_names
-    for root in ("old", "new", "immediate"):
+    allowed = {"settings", "tickets", "django", "cases_settings"} | sys.stdlib_module_names
+    for root in ("old", "new", "immediate", "cases"):
         for path in (ticket_app.APP_DIR / root).rglob("*.py"):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), str(path))):
                 names = []
@@ -283,6 +300,7 @@ def test_application_sources_parse_and_use_only_django_and_the_standard_library(
 class FakeConnection:
     def __init__(self):
         self.rows = []
+        self.inserts = []
 
     def __enter__(self):
         return self
@@ -294,6 +312,7 @@ class FakeConnection:
         return self
 
     def executemany(self, sql, rows):
+        self.inserts.append(sql)
         self.rows += rows
 
 
@@ -339,3 +358,18 @@ def test_failed_seed_migration_drops_the_database(fake_db, monkeypatch):
         with ticket_app.seed_template():
             pytest.fail("yielded an unusable template")
     assert conn.rows == [] and dropped == [created[0][0]]
+
+
+def test_case_seed_uses_the_old_case_schema(fake_db, monkeypatch):
+    conn, _, _ = fake_db
+    calls = []
+
+    def manage(version, args, name):
+        calls.append((version, args, name))
+        return finished(0)()
+
+    monkeypatch.setattr(ticket_app, "manage", manage)
+    with ticket_app.seed_template("cases-old") as name:
+        assert calls == [("cases-old", ["migrate", "--noinput"], name)]
+        assert conn.inserts == ["INSERT INTO support_case (description) VALUES (%s)"]
+        assert conn.rows == [(memo,) for memo in ticket_app.SEED_MEMOS]

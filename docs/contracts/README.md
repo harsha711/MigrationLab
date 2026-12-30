@@ -102,7 +102,9 @@ Parsed by [`prompts/request.py`](../../migproto/agents/prompts/request.py), from
 
 ### Staged migration input
 
-When `staged --migration FILE` accepts a [version 1 declaration](../guides/running.md#tickets), it saves the parsed TOML as `migration.json` in the run directory. The file records the requested change and requirements. Its presence alone says nothing about execution. The summary still identifies the registered scenario, currently `tickets-rename-memo`. Runs selected by `--scenario` do not need this file.
+When `staged --migration FILE` accepts a [version 1 declaration](../guides/running.md#tickets), it saves the parsed TOML as `migration.json` in the run directory. The file records the requested change and requirements. Its presence alone says nothing about execution. The summary identifies the registered scenario, either `tickets-rename-memo` or `tickets-rename-description`. Runs selected by `--scenario` do not need this file.
+
+For a rename, the column checks identify the physical table and primary key in `expected` and `observed`. Older records may lack the table there. Use the recorded `schema_state.table` when available. Preservation check names use physical column names, even when the application calls them something else.
 
 ## 2. Candidate plan
 

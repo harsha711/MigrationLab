@@ -13,7 +13,7 @@ from contextlib import ExitStack, nullcontext
 from ..apps.saleor import scope
 from ..databases.postgresql import db
 from ..definitions import merge_state, plans, scenarios
-from . import checks, strict as strict_checks
+from . import checks, record_checks, strict as strict_checks
 from ..databases.base import DatabaseAdapter
 from ..databases.postgresql.adapter import PostgresAdapter
 from .migration_engine import DjangoMigrationEngine, MigrationEngine
@@ -292,16 +292,18 @@ class _SaleorRun:
 class _TicketsRun:
     compares_schema = True   # state_only is judged from the database, before and after migrate
 
-    def __init__(self):
+    def __init__(self, sc):
         from ..apps.tickets import ticket_app, ticket_checks
 
         self.app = ticket_app
         self.checks = ticket_checks
         self.server = ticket_app.TicketServer
-        self.introspect = ticket_checks.introspect
+        self.old_version = sc.old_version
+        self.reader = ticket_checks.TicketRecords(scenarios.ticket_rename(sc.id))
+        self.introspect = self.reader.introspect
 
     def template(self, strict, rows):
-        return self.app.seed_template()
+        return self.app.seed_template(self.old_version)
 
     def migrations(self):
         return DjangoMigrationEngine(self.app.manage, "tickets", "0001_initial")
@@ -312,21 +314,24 @@ class _TicketsRun:
 
     def start(self, log, dbname, sc, new_version, servers, template_db, database):
         servers["old"].start()
-        return self.checks.start(log, dbname, sc, new_version, servers, template_db)
+        sources = {"old": self.app.source_hash(sc.old_version),
+                   "new": self.app.source_hash(new_version)}
+        return record_checks.start(log, dbname, sc, new_version, servers, template_db,
+                                   self.reader, sources)
 
     def after_sql(self, log, ctx, sc, dbname, st, old, new, database):
         state = self.introspect(log, dbname)
         log.event("schema", stage=st["id"], schema_state=state)
-        self.checks.after_sql(ctx, st)
+        record_checks.after_sql(ctx, st)
 
     def deployed(self, log, ctx, sc, dbname, sid, old, tests, provenance, database):
-        self.checks.deployed(ctx, sid)
+        record_checks.deployed(ctx, sid)
 
     def retired(self, ctx, sid, new):
-        self.checks.retired(ctx, sid)
+        record_checks.retired(ctx, sid)
 
     def finish(self, log, ctx, sc, dbname, plan):
-        self.checks.finish(ctx)
+        record_checks.finish(ctx)
 
 
 def run(log: RunLog, plan: dict, tests: dict | None, provenance: str = "scripted",
@@ -385,7 +390,7 @@ def _run(log: RunLog, plan: dict, tests: dict | None, provenance: str, keep_db: 
                 raise plans.PlanError('tickets only supports the tester proposal {"checks": []}')
             if sc.old_version != registered.old_version or variant != registered.variants.get(migration):
                 raise plans.PlanError("tickets deployment variant does not match its migration mode")
-            app = _TicketsRun()
+            app = _TicketsRun(sc)
             app.checks.validate(sc, plan, tests)
             case = None
         else:

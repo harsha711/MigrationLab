@@ -1,0 +1,24 @@
+version = 1
+app = "tickets"
+
+[change]
+kind = "rename-column"
+table = "support_case"
+key = "case_id"
+
+[source]
+column = "description"
+type = "text"
+nullable = true
+
+[target]
+column = "details"
+type = "text"
+nullable = true
+
+[requirements]
+preserve_values = true
+preserve_existing_rows = true
+old_version_writable = true
+new_version_writable = true
+remove_source_after_retirement = true

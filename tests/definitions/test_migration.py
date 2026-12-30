@@ -9,11 +9,18 @@ from migproto.definitions import migration, scenarios
 EXAMPLE = Path(__file__).resolve().parents[2] / "examples/apps/tickets/migration.toml"
 
 
-def test_example_compiles_to_built_in_tickets_scenario():
-    scenario, declaration = scenarios.load_migration(EXAMPLE)
+@pytest.mark.parametrize(("path", "scenario_id", "expected"), [
+    (EXAMPLE, "tickets-rename-memo",
+     migration.NullableTextRename("tickets", "tickets_ticket", "id", "memo", "internal_memo")),
+    (EXAMPLE.with_name("case.toml"), "tickets-rename-description",
+     migration.NullableTextRename("tickets", "support_case", "case_id", "description", "details")),
+])
+def test_example_compiles_to_built_in_tickets_scenario(path, scenario_id, expected):
+    scenario, declaration = scenarios.load_migration(path)
 
-    assert scenario == scenarios.get_staged("tickets-rename-memo")
-    assert declaration == tomllib.loads(EXAMPLE.read_text(encoding="utf-8"))
+    assert scenario == scenarios.get_staged(scenario_id)
+    assert scenarios.ticket_rename(scenario_id) == expected
+    assert declaration == tomllib.loads(path.read_text(encoding="utf-8"))
     assert json.loads(json.dumps(declaration)) == declaration
 
 
@@ -63,3 +70,24 @@ def test_invalid_declaration_is_rejected(tmp_path, original, replacement, error)
 
     with pytest.raises(ValueError, match=error):
         scenarios.load_migration(path)
+
+
+@pytest.mark.parametrize(("original", "replacement"), [
+    ('table = "support_case"', 'table = "tickets_ticket"'),
+    ('key = "case_id"', 'key = "id"'),
+    ('column = "description"', 'column = "memo"'),
+    ('column = "details"', 'column = "internal_memo"'),
+])
+def test_mixed_tickets_binding_is_rejected(tmp_path, original, replacement):
+    path = tmp_path / "migration.toml"
+    text = EXAMPLE.with_name("case.toml").read_text(encoding="utf-8")
+    path.write_text(text.replace(original, replacement, 1), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Tickets only supports"):
+        scenarios.load_migration(path)
+
+
+@pytest.mark.parametrize("scenario_id", ["rename-note", "missing"])
+def test_ticket_rename_refuses_unregistered_scenario(scenario_id):
+    with pytest.raises(KeyError):
+        scenarios.ticket_rename(scenario_id)

@@ -67,8 +67,9 @@ Both apps use PostgreSQL and Django. The shared staged path validates the plan, 
 enforces the retirement gate, owns cleanup and decides the verdict. The selected application
 provides its seed, server processes and compatibility checks. Saleor uses the main
 [scenario registry](../migproto/definitions/scenarios.py) and its own [checks](../migproto/runner/checks.py). Tickets
-uses a distinct staged-only scenario and [check suite](../migproto/apps/tickets/ticket_checks.py). Its runner
-requires the mandatory checks to run. Agent reviews, Gym verification and the independent second
+uses two staged-only [declarations](guides/running.md#tickets). Its [reader](../migproto/apps/tickets/ticket_checks.py)
+supplies evidence to [shared rename checks](../migproto/runner/record_checks.py), which enforce the
+declared table, key, columns and mandatory checks. Agent reviews, Gym verification and the independent second
 judge are Saleor paths. See [adapter design and Tickets results](guides/adapters.md).
 
 ## What a plan looks like

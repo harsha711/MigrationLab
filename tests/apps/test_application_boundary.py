@@ -14,6 +14,7 @@ from migproto.core.runlog import RunLog
 from migproto.definitions import scenarios
 
 TICKETS = "tickets-rename-memo"
+CASES = "tickets-rename-description"
 MIGRATION = ROOT / "examples" / "apps" / "tickets" / "migration.toml"
 
 
@@ -31,7 +32,7 @@ def test_tickets_scenario_uses_a_separate_staged_catalogue():
     assert sc.present_after_contract == ("internal_memo",)
     assert sc.absent_after_contract == ("memo",)
     assert TICKETS not in scenarios.SCENARIOS
-    assert not {"tickets-old", "tickets-new", "tickets-immediate"} & WORKTREES.keys()
+    assert not {"tickets-old", "tickets-new", "tickets-immediate", "cases-old", "cases-new"} & WORKTREES.keys()
     assert scenarios.get_staged(None) is scenarios.get(None)
     assert all(scenarios.get_staged(sid) is sc and sc.app_id == "saleor"
                for sid, sc in scenarios.SCENARIOS.items())
@@ -41,17 +42,32 @@ def test_tickets_scenario_uses_a_separate_staged_catalogue():
         scenarios.get(TICKETS)
 
 
-def test_tickets_is_refused_by_agent_gym_and_saleor_judge():
+def test_support_case_uses_the_same_staged_traffic_and_gates():
+    sc = scenarios.get_staged(CASES)
+
+    assert (sc.app_id, sc.change["table"], sc.old_version) == ("tickets", "support_case", "cases-old")
+    assert sc.variants == {"state_only": scenarios.Variant("cases-new", "0002_rename_description")}
+    assert sc.cases == scenarios.get_staged(TICKETS).cases
+    assert sc.preserve == ("description", "details")
+    assert sc.present_after_contract == ("details",)
+    assert sc.absent_after_contract == ("description",)
+    assert CASES not in scenarios.SCENARIOS
+    with pytest.raises(KeyError, match="unknown scenario"):
+        scenarios.get(CASES)
+
+
+@pytest.mark.parametrize("scenario_id", [TICKETS, CASES])
+def test_tickets_is_refused_by_agent_gym_and_saleor_judge(scenario_id):
     from migration_review import scoring, tasks
 
     with pytest.raises(ValueError, match="review request scenario"):
-        request.load_review_request(None, "scripted", scenario=TICKETS)
+        request.load_review_request(None, "scripted", scenario=scenario_id)
     with pytest.raises(KeyError, match="unknown scenario"):
-        tasks.build_task(TICKETS)
+        tasks.build_task(scenario_id)
     with pytest.raises(KeyError, match="unknown scenario"):
-        scoring.verify(TICKETS, None)
+        scoring.verify(scenario_id, None)
     with pytest.raises(KeyError, match="unknown scenario"):
-        saleor_tests.judge(TICKETS, {})
+        saleor_tests.judge(scenario_id, {})
 
 
 def test_saleor_request_app_validation_keeps_existing_payloads():
@@ -79,7 +95,12 @@ def staged_capture(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("missing", ["--plan", "--tests", "--provenance"])
-@pytest.mark.parametrize("target, value", [("--scenario", TICKETS), ("--migration", str(MIGRATION))])
+@pytest.mark.parametrize("target, value", [
+    ("--scenario", TICKETS),
+    ("--scenario", CASES),
+    ("--migration", str(MIGRATION)),
+    ("--migration", str(MIGRATION.with_name("case.toml"))),
+])
 def test_tickets_requires_explicit_staged_inputs(staged_capture, missing, target, value):
     inputs = {"--plan": "nonexistent-plan.json", "--tests": "nonexistent-tests.json",
               "--provenance": "manual"}

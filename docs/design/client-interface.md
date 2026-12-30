@@ -1,6 +1,6 @@
 # Client interface
 
-Status: **proposed 2026-12-28, awaiting Harsha's review.** The client interface is not built. One part exists for Tickets only: the [schema comparison](#migrations) for `state_only`, which passed [focused Linux verification](../guides/adapters.md#schema-comparison-check).
+Status: **proposed 2026-12-28, awaiting Harsha's review.** Tickets uses the [schema comparison](#migrations) for `state_only` and [shared rename checks](../guides/adapters.md#tickets-the-second-application) on two tables. The general client interface and `client.toml` loader are still proposals.
 
 A *client* is an application that uses the database being migrated. This design lets MigrationLab test a migration against any client, in any language, without editing the runner. It is the first half of the [roadmap](../roadmap.md) goal. The database half is separate, and everything below stays on PostgreSQL.
 
@@ -104,7 +104,7 @@ Django keeps its existing engine. A plan's `deploy_new` stage has two modes: `ap
 
 ## What the runner does with it
 
-The checks come from [`ticket_checks.py`](../../migproto/apps/tickets/ticket_checks.py). The proposed runner would take the table, key and column names from the validated migration declaration.
+The [shared checks](../../migproto/runner/record_checks.py) use the table, key and column names from the registered mapping selected by the declaration. A new client would supply operations and a reader for the same checks.
 
 - Each version reads what the other created or updated, using text, empty text and `null`.
 - Every expected value is still in the database, read directly by the runner and not through the client.
@@ -134,7 +134,7 @@ There is still no second judge for these clients. Report a success as "Runner PA
 
 The suite must also reject broken clients: one that returns the wrong instance token, answers from memory without writing, turns `null` into empty text, or leaves a child process running.
 
-A bundled client also needs the five plans Tickets has: one that passes, and four that each fail for a known reason.
+A bundled client also needs the five controls from the original Tickets memo rename. One should pass and four should each fail for a known reason.
 
 ## Safety
 
@@ -149,7 +149,7 @@ A bundled client also needs the five plans Tickets has: one that passes, and fou
 migproto/apps/base.py          the Client interface
 migproto/apps/manifest.py      reads client.toml; runs commands and HTTP requests
 migproto/apps/saleor/          Python implementation, because it uses GraphQL and login tokens
-migproto/runner/record_checks.py   shared checks, moved from apps/tickets/
+migproto/runner/record_checks.py   shared checks, already used by both Tickets mappings
 examples/apps/                 bundled clients, each with a client.toml
 ```
 
@@ -162,7 +162,7 @@ Each step is one pull request, and every existing test must pass after it.
 | Step | Change | Done when |
 |---|---|---|
 | 1 | Define `Client`. Split operating from judging for Saleor and Tickets | Recorded checks are identical for the same plans |
-| 2 | Turn the Tickets checks into shared checks | All five Tickets plans give the same results |
+| 2 | Share the Tickets rename checks (implemented) | The [five original controls and two second-table plans](../../research/decisions/adaptive-migration-review.md#shared-rename-checks-2026-12-30) give the expected outcomes |
 | 3 | Add `client.toml` and move Tickets to it | The Tickets-specific server code is deleted |
 | 4 | Add `migproto client check` | It accepts Tickets and rejects each broken client |
 | 5 | Add the `sql-files` engine and a small Node.js client | Its good plan passes, and its four bad plans fail as intended |

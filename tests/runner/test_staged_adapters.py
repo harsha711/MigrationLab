@@ -15,7 +15,7 @@ from migproto.core.config import PROPOSALS
 from migproto.databases.postgresql import db
 from migproto.core.runlog import RunLog
 from migproto.definitions import scenarios
-from migproto.runner import staged
+from migproto.runner import record_checks, staged
 from migproto.databases.postgresql.adapter import PostgresAdapter
 from migproto.runner.migration_engine import DjangoMigrationEngine
 
@@ -254,8 +254,8 @@ SCHEMA = {"table public.tickets_ticket": "a", "index public.tickets_ticket_pkey"
 def tickets(world, tmp_path, monkeypatch):
     """Run the bundled plan with these schema reads; the ticket checks themselves are left out."""
     class Tickets(staged._TicketsRun):
-        def __init__(self):
-            super().__init__()
+        def __init__(self, sc):
+            super().__init__(sc)
             self.server = staged.AppServer
             del self.introspect   # use the method below
 
@@ -272,7 +272,7 @@ def tickets(world, tmp_path, monkeypatch):
 
         def start(self, log, dbname, sc, new_version, servers, template_db, database):
             servers["old"].start()
-            return self.checks.Context(log, dbname, servers, new_version, {}, len(log.checks))
+            return record_checks.Context(log, dbname, servers, self.reader, False, {}, len(log.checks))
 
         def after_sql(self, *a):
             pass

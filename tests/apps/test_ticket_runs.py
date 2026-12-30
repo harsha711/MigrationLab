@@ -16,11 +16,14 @@ from migproto.databases.base import schema_changes
 from migproto.databases.postgresql import db
 from migproto.databases.postgresql.adapter import PostgresAdapter
 from migproto.core.runlog import RunLog
+from migproto.definitions import scenarios
+from migproto.runner import record_checks
 
 pytestmark = [pytest.mark.postgres, pytest.mark.tickets]
-PLANS = config.PROPOSALS / "scripted" / "tickets-rename-memo"
-MIGRATION = ticket_app.APP_DIR / "migration.toml"
-CASES = {f"case.{c}" for c in ticket_checks.CASES}
+MEMO = "tickets-rename-memo"
+DESCRIPTION = "tickets-rename-description"
+DECLARATIONS = {MEMO: "migration.toml", DESCRIPTION: "case.toml"}
+CASES = {f"case.{c}" for c in record_checks.CASES}
 STATE_ONLY = "deploy_new.django_migration_is_state_only"
 
 
@@ -43,12 +46,13 @@ def staged(monkeypatch, tmp_path, request):
     monkeypatch.setattr(cli, "RunLog",
                         lambda command: logs.append(RunLog(command, root=tmp_path)) or logs[-1])
 
-    def go(name, *extra):
+    def go(name, *extra, scenario=MEMO):
         target = getattr(request, "param", "--scenario")
-        value = str(MIGRATION) if target == "--migration" else ticket_checks.SCENARIO_ID
+        value = str(ticket_app.APP_DIR / DECLARATIONS[scenario]) if target == "--migration" else scenario
+        plans = config.PROPOSALS / "scripted" / scenario
         code = cli.main(["staged", target, value,
-                         "--plan", str(PLANS / f"{name}.json"),
-                         "--tests", str(PLANS / "tester.json"), "--provenance", "scripted", *extra])
+                         "--plan", str(plans / f"{name}.json"),
+                         "--tests", str(plans / "tester.json"), "--provenance", "scripted", *extra])
         summary = json.loads((logs[-1].dir / "summary.json").read_text())
         return code, summary, logs[-1].checks, made
     yield go
@@ -69,7 +73,7 @@ def test_the_staged_plan_passes_with_every_mandatory_check(staged):
     assert outcomes(checks, "fail", "refused", "error", "skipped") == {}
     assert outcomes(checks, "pass")[STATE_ONLY] == "pass"
     counts = checks[-1]["observed"]["counts"]
-    assert set(counts) == {*ticket_checks.MANDATORY, "new_after_contract"}
+    assert set(counts) == {*record_checks.mandatory(scenarios.ticket_rename(MEMO)), "new_after_contract"}
     assert min(counts.values()) > 0
     assert len(made) == 2   # the seed template and the run database
 
@@ -90,6 +94,56 @@ def test_a_bad_plan_fails_the_check_made_for_it(staged, name, expected):
     assert expected.items() <= failed.items()
     if name == "early-contract":
         assert failed == expected
+
+
+@pytest.mark.parametrize("staged", ["--scenario", "--migration"], indirect=True)
+def test_the_support_case_rename_passes_with_its_own_schema_and_checks(staged):
+    code, summary, checks, made = staged("staged", scenario=DESCRIPTION)
+    assert (code, summary["verdict"]) == (0, "PASS")
+    assert outcomes(checks, "fail", "refused", "error", "skipped") == {}
+    passed = outcomes(checks, "pass")
+    assert {STATE_ONLY, "start_state.equivalent", "S0.seed_not_empty", *CASES} <= passed.keys()
+    assert len(made) == 2
+
+    schema_checks = {c["name"]: c for c in checks if c["name"].endswith(".columns")}
+    stages = ("S0", "expand", "backfill", "deploy_new", "retire_old", "contract", "final")
+    assert set(schema_checks) == {f"{stage}.columns" for stage in stages}
+    for check in schema_checks.values():
+        assert check["app_id"] == "tickets"
+        assert check["database_snapshot_id"].startswith("tickets:")
+        assert set(check["app_sources"]) == {"old", "new"}
+        assert all(check["app_sources"].values())
+        assert check["observed"]["primary_key"] == ["case_id"]
+        assert check["expected"]["table"] == check["observed"]["table"] == "support_case"
+        state = check["schema_state"]
+        assert state["table"] == "support_case"
+        assert state["primary_key"] == ["case_id"]
+        assert state["table_exists"]
+
+    initial = schema_checks["S0.columns"]["schema_state"]
+    deployed = schema_checks["deploy_new.columns"]["schema_state"]
+    final = schema_checks["final.columns"]["schema_state"]
+    assert set(initial["columns"]) == {"case_id", "description"}
+    assert set(deployed["columns"]) == {"case_id", "description", "details"}
+    assert set(final["columns"]) == {"case_id", "details"}
+    assert initial["tickets_migration"] == "0001_initial"
+    assert final["tickets_migration"] == "0002_rename_description"
+
+    counts = checks[-1]["observed"]["counts"]
+    assert set(counts) == {*CASES, "preservation.description", "preservation.details",
+                           "old_stopped", "new_after_retire", "final_columns", "new_after_contract"}
+    assert min(counts.values()) > 0
+
+
+@pytest.mark.parametrize("staged", ["--scenario", "--migration"], indirect=True)
+def test_copying_support_case_values_without_sync_fails_all_overlap_cases(staged):
+    code, summary, checks, made = staged("copy-without-sync", scenario=DESCRIPTION)
+    assert (code, summary["verdict"]) == (1, "FAIL")
+    assert len(made) == 2
+    passed = outcomes(checks, "pass")
+    assert {"plan.schema_valid", STATE_ONLY, "deploy_new.columns"} <= passed.keys()
+    failed = outcomes(checks, "fail")
+    assert CASES <= failed.keys()
 
 
 @pytest.mark.parametrize("sql, change, name", [

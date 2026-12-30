@@ -159,7 +159,7 @@ def main(argv=None) -> int:
     target.add_argument("--scenario", default="rename-note",
                         help="bundled scenario id (default: rename-note)")
     target.add_argument("--migration", metavar="FILE",
-                        help="TOML migration declaration (Tickets rename only)")
+                        help="TOML migration declaration (registered Tickets renames)")
     s.add_argument("--strict", action="store_true",
                    help="run the selected scenario's strict checks when supported")
     s.add_argument("--seed", type=int, default=0,

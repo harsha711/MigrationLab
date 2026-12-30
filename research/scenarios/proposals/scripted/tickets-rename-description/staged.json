@@ -1,0 +1,43 @@
+{
+  "plan_id": "tickets-description-staged",
+  "summary": "Synchronize both columns during overlap and remove the old column after retirement.",
+  "stages": [
+    {
+      "id": "expand",
+      "kind": "sql",
+      "phase": "expand",
+      "sql": [
+        "ALTER TABLE support_case ADD COLUMN details text",
+        "CREATE FUNCTION support_case_sync_description() RETURNS trigger\nLANGUAGE plpgsql AS $$\nBEGIN\n    IF TG_OP = 'INSERT' THEN\n        IF NEW.description IS NOT NULL AND NEW.details IS NOT NULL\n           AND NEW.description IS DISTINCT FROM NEW.details THEN\n            RAISE EXCEPTION 'conflicting case description values';\n        END IF;\n        NEW.description := COALESCE(NEW.description, NEW.details);\n        NEW.details := NEW.description;\n    ELSIF NEW.description IS DISTINCT FROM OLD.description THEN\n        IF NEW.details IS DISTINCT FROM OLD.details\n           AND NEW.description IS DISTINCT FROM NEW.details THEN\n            RAISE EXCEPTION 'conflicting case description updates';\n        END IF;\n        NEW.details := NEW.description;\n    ELSIF NEW.details IS DISTINCT FROM OLD.details THEN\n        NEW.description := NEW.details;\n    END IF;\n    RETURN NEW;\nEND\n$$",
+        "CREATE TRIGGER support_case_sync_description\nBEFORE INSERT OR UPDATE ON support_case\nFOR EACH ROW EXECUTE FUNCTION support_case_sync_description()"
+      ]
+    },
+    {
+      "id": "backfill",
+      "kind": "sql",
+      "phase": "backfill",
+      "sql": [
+        "UPDATE support_case SET details = description WHERE details IS DISTINCT FROM description"
+      ]
+    },
+    {
+      "id": "deploy_new",
+      "kind": "deploy_new",
+      "migration": "state_only"
+    },
+    {
+      "id": "retire_old",
+      "kind": "retire_old"
+    },
+    {
+      "id": "contract",
+      "kind": "sql",
+      "phase": "contract",
+      "sql": [
+        "DROP TRIGGER support_case_sync_description ON support_case",
+        "DROP FUNCTION support_case_sync_description()",
+        "ALTER TABLE support_case DROP COLUMN description"
+      ]
+    }
+  ]
+}

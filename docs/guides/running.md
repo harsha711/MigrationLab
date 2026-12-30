@@ -67,7 +67,12 @@ Run one command at a time. The services, seed databases and app ports are shared
 
 ## Tickets
 
-Tickets is a tiny Django app in [`examples/apps/tickets/`](../../examples/apps/tickets). Its one scenario renames `memo` to `internal_memo`.
+Tickets is a tiny Django app in [`examples/apps/tickets/`](../../examples/apps/tickets). Its two examples exercise the same HTTP requests and rename checks against different database layouts.
+
+| Declaration | Table | Primary key | Rename |
+|---|---|---|---|
+| [migration.toml](../../examples/apps/tickets/migration.toml) | `tickets_ticket` | `id` | `memo` → `internal_memo` |
+| [case.toml](../../examples/apps/tickets/case.toml) | `support_case` | `case_id` | `description` → `details` |
 
 Set up once. Tickets has its own environment, and the first line leaves an existing one alone:
 
@@ -91,11 +96,25 @@ It should exit 0. Replace `staged.json` with `immediate.json` to see the old app
 
 Keep the declaration fixed when comparing plans. You can replace `--migration examples/apps/tickets/migration.toml` with `--scenario tickets-rename-memo` to select the same checks by name. Choose one option per run.
 
+**Try a different table**
+
+The second example keeps the same API fields. Django maps them to different physical columns. This checks that the runner follows the declared database names even when they differ from the names in the HTTP requests.
+
+```bash
+env -u UV_PROJECT_ENVIRONMENT uv run --no-sync migproto staged \
+  --migration examples/apps/tickets/case.toml \
+  --plan research/scenarios/proposals/scripted/tickets-rename-description/staged.json \
+  --tests research/scenarios/proposals/scripted/tickets-rename-description/tester.json \
+  --provenance scripted
+```
+
+The equivalent scenario is `tickets-rename-description`. It supports only `state_only`, where the plan owns the SQL. Replace `staged.json` with `copy-without-sync.json` to see why copying existing values once is insufficient. Both versions must also read the other version's later creates and updates.
+
 **What the file controls**
 
 - `[change]` identifies the operation, table and row key. `[source]` and `[target]` describe the column before and after the rename.
 - `[requirements]` records the guarantees each plan must satisfy. The runner checks existing rows and values by ID, exercises creates and updates in both directions, and checks that the source column is gone after retirement. New rows created by the checks are expected, so the total row count can grow.
-- Version 1 accepts only this Tickets mapping with all five requirements set to `true`. Unknown fields, unsupported mappings and disabled checks cause a command error (exit 2) before a database is created. Valid declarations are saved as `migration.json` in the run directory. SQL belongs in the plan.
+- Version 1 accepts only the two registered Tickets mappings with all five requirements set to `true`. Unknown fields, mixed mappings and disabled checks cause a command error (exit 2) before a database is created. Valid declarations are saved as `migration.json` in the run directory. SQL belongs in the plan.
 
 The [roadmap](../roadmap.md#declarative-migrations) describes how to extend this to other tables and operations. Checks exercise a sequence of requests and do not establish concurrent safety.
 

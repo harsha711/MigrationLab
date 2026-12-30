@@ -39,7 +39,11 @@ The comparison returns object names and definition hashes, never rows. It does n
 
 ## Tickets, the second application
 
-`migproto staged --scenario tickets-rename-memo` renames `memo` to `internal_memo` through the same `execute_plan` path. `staged.py` keeps stage order, the retirement gate, cleanup and the verdict, and calls one small class per application for the rest. [`ticket_app.py`](../../migproto/apps/tickets/ticket_app.py) runs the servers and seed, and [`ticket_checks.py`](../../migproto/apps/tickets/ticket_checks.py) holds the checks.
+Both [Tickets declarations](running.md#tickets) use `execute_plan`. [`ticket_app.py`](../../migproto/apps/tickets/ticket_app.py) runs the servers and seeds the old schema. [`ticket_checks.py`](../../migproto/apps/tickets/ticket_checks.py) validates the deployment, reads the Django migration ledger and binds the approved table and key to the [PostgreSQL reader](../../migproto/databases/postgresql/records.py).
+
+The [shared runner checks](../../migproto/runner/record_checks.py) compare columns and preserved values, exercise both versions and require every mandatory check to run. They take a `RecordReader` and two clients. The [in-memory example](../../tests/runner/test_record_checks.py) shows the methods each must provide. The reader currently handles a single integer or bigint key and nullable text. It reads all rows, so large tables will need a bounded approach.
+
+The second table, `support_case`, uses `case_id` and renames `description` to `details`. The same Django client exposes `memo` and `internal_memo` over HTTP. Both tables still use PostgreSQL. Other applications cannot yet register themselves from a file.
 
 Results on real PostgreSQL and Django servers, 2026-12-27, before the schema comparison was added. This project wrote the application, plans and checks. Report a success as "Runner PASS, no second judge", and never add it to Saleor results.
 
