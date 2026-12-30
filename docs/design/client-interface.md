@@ -4,9 +4,11 @@ Status: **proposed 2026-12-28, awaiting Harsha's review.** The client interface 
 
 A *client* is an application that uses the database being migrated. This design lets MigrationLab test a migration against any client, in any language, without editing the runner. It is the first half of the [roadmap](../roadmap.md) goal. The database half is separate, and everything below stays on PostgreSQL.
 
+**Update, 2026-12-30.** The [declarative migration roadmap](../roadmap.md#declarative-migrations) moves the change into a separate `migration.toml`. The [Tickets command](../guides/running.md#tickets) accepts that file today. The proposed client file below describes how to run the app.
+
 ## What a contributor would do
 
-Write one file, `client.toml`, next to two versions of an app. No Python is needed.
+Write `client.toml` next to two versions of an app. No Python is needed.
 
 ```toml
 interface = 1
@@ -31,20 +33,13 @@ update = "PUT /notes/{id}"
 [migrations]
 engine = "sql-files"           # or "commands", see below
 dir = "migrations"
-
-[change]
-kind = "rename-column"
-table = "notes"
-key = "id"
-old_column = "memo"
-new_column = "internal_memo"
 ```
 
 Then check the client on its own, and run a plan against it:
 
 ```bash
 uv run migproto client check path/to/client.toml
-uv run migproto staged --client path/to/client.toml --plan plan.json
+uv run migproto staged --client path/to/client.toml --migration migration.toml --plan plan.json
 ```
 
 An app without a small JSON API like this needs a thin endpoint that calls its normal data code. The endpoint must use the app's own models or queries. If it uses separate SQL, the test says nothing about the app.
@@ -109,7 +104,7 @@ Django keeps its existing engine. A plan's `deploy_new` stage has two modes: `ap
 
 ## What the runner does with it
 
-The checks come from [`ticket_checks.py`](../../migproto/apps/tickets/ticket_checks.py), with its table and column names replaced by the `[change]` section:
+The checks come from [`ticket_checks.py`](../../migproto/apps/tickets/ticket_checks.py). The proposed runner would take the table, key and column names from the validated migration declaration.
 
 - Each version reads what the other created or updated, using text, empty text and `null`.
 - Every expected value is still in the database, read directly by the runner and not through the client.

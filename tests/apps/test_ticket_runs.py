@@ -19,6 +19,7 @@ from migproto.core.runlog import RunLog
 
 pytestmark = [pytest.mark.postgres, pytest.mark.tickets]
 PLANS = config.PROPOSALS / "scripted" / "tickets-rename-memo"
+MIGRATION = ticket_app.APP_DIR / "migration.toml"
 CASES = {f"case.{c}" for c in ticket_checks.CASES}
 STATE_ONLY = "deploy_new.django_migration_is_state_only"
 
@@ -30,7 +31,7 @@ def _free_port():
 
 
 @pytest.fixture
-def staged(monkeypatch, tmp_path):
+def staged(monkeypatch, tmp_path, request):
     """Run one bundled plan. However it ends, its databases and servers must be gone."""
     made, logs, new_run_db = [], [], db.new_run_db
     ports = {"old": _free_port(), "new": _free_port()}
@@ -43,7 +44,9 @@ def staged(monkeypatch, tmp_path):
                         lambda command: logs.append(RunLog(command, root=tmp_path)) or logs[-1])
 
     def go(name, *extra):
-        code = cli.main(["staged", "--scenario", ticket_checks.SCENARIO_ID,
+        target = getattr(request, "param", "--scenario")
+        value = str(MIGRATION) if target == "--migration" else ticket_checks.SCENARIO_ID
+        code = cli.main(["staged", target, value,
                          "--plan", str(PLANS / f"{name}.json"),
                          "--tests", str(PLANS / "tester.json"), "--provenance", "scripted", *extra])
         summary = json.loads((logs[-1].dir / "summary.json").read_text())
@@ -59,6 +62,7 @@ def outcomes(checks, *wanted):
     return {c["name"]: c["outcome"] for c in checks if c["outcome"] in wanted}
 
 
+@pytest.mark.parametrize("staged", ["--scenario", "--migration"], indirect=True)
 def test_the_staged_plan_passes_with_every_mandatory_check(staged):
     code, summary, checks, made = staged("staged")
     assert (code, summary["verdict"]) == (0, "PASS")
@@ -76,6 +80,7 @@ def test_the_staged_plan_passes_with_every_mandatory_check(staged):
     ("early-contract", {"retirement_gate": "refused"}),
     ("missing-column", {"expand.columns": "fail", "expand.preservation.memo": "fail"}),
 ])
+@pytest.mark.parametrize("staged", ["--scenario", "--migration"], indirect=True)
 def test_a_bad_plan_fails_the_check_made_for_it(staged, name, expected):
     code, summary, checks, made = staged(name)
     assert (code, summary["verdict"]) == (1, "FAIL")

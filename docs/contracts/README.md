@@ -100,6 +100,10 @@ Parsed by [`prompts/request.py`](../../migproto/agents/prompts/request.py), from
 - Optional: `human_feedback[]` (`kind` of `issue`, `suggestion` or `test`, plus `text`, `author`, `at`), `source_tags`, and `continue_from` (`run_id`, `attempt`). `continue_from` is rejected for `solo` and `swarm`. Human feedback is agent input, never an observation or verdict.
 - Scripted proposals exist only for `rename-note`.
 
+### Staged migration input
+
+When `staged --migration FILE` accepts a [version 1 declaration](../guides/running.md#tickets), it saves the parsed TOML as `migration.json` in the run directory. The file records the requested change and requirements. Its presence alone says nothing about execution. The summary still identifies the registered scenario, currently `tickets-rename-memo`. Runs selected by `--scenario` do not need this file.
+
 ## 2. Candidate plan
 
 Validated by [`definitions/plans.py`](../../migproto/definitions/plans.py). Unknown keys are rejected. The shape, without real SQL:

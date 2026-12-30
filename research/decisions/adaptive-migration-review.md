@@ -4,7 +4,7 @@ Status: accepted research direction. Experiments are proposed.
 
 ## Implementation tracker
 
-Last reviewed 2026-12-29. See the [verification record](#verification-record) and the [portability verification](#portability-verification-2026-12-28).
+Last reviewed 2026-12-30. See the [verification record](#verification-record) and the [portability verification](#portability-verification-2026-12-28).
 
 "Mocked" means scripted model replies. "Local DB" means a real disposable PostgreSQL. "Live" means recorded reviews with a served model. The experiment flags named in the table are off by default. Other `MIGPROTO_` settings have their own defaults.
 
@@ -24,6 +24,7 @@ Last reviewed 2026-12-29. See the [verification record](#verification-record) an
 | Selective specialists | Proposed. The earlier [specialist proposal](swarm-specialists.md) is also unbuilt | None | Wait for the context and repair results |
 | Phase 9 paired comparison | **Paused 2026-12-28** to prepare for outside contributors. [Preregistered 2026-12-27](phase9-fixed-draft-pairs.md). Full-plan retry against `MIGPROTO_SOLO_SQL_RETRY=1` on four fixed Phase 5 drafts, eight reviews, with diagnosis and failure context off in both arms. The [driver](../../scripts/arc/phase9.py) checks deployment, services and OS lock contention before using a cell. The [scorer](../../scripts/evaluation/score_phase9.py) requires the live record for every review and blocks advancement after an in-flight cutoff | [Portability recheck](#portability-verification-2026-12-28) reached the expected first retry for all eight cells offline. The [earlier offline check](phase9-fixed-draft-pairs.md#offline-verification-2026-12-27) verified that the scorer rejects frozen-only folders. 132 earlier driver, SQL retry and scorer tests passed, including a synthetic pair through the live command and scorer with fake services. The [local input check](#phase-9-local-input-check-2026-12-27) rebuilt all eight openings from the measured schema profile and code search. The Phase 5 response schema remains unknown, and a live precheck with real services remains unverified | Recheck the approved revision and obtain GPU approval before the first live comparison |
 | Support for other databases and client applications | **Next standing goal.** Proposed. Only PostgreSQL works, with two Django apps. [`MigrationEngine`](../../migproto/runner/migration_engine.py) covers three migration operations, implemented for Django only. `DatabaseAdapter` covers three operations, [running guarded SQL, listing columns](../../docs/guides/adapters.md) and, for Tickets only, [describing the schema](#tickets-schema-comparison-2026-12-28) | None on any other database or framework | Follow the [to-do list](../../docs/roadmap.md) |
+| Declarative migrations | [Version 1](../../docs/guides/running.md#tickets) is opt-in via `staged --migration FILE`. Only the Tickets nullable text rename is bound to runnable checks. The default remains Saleor `rename-note` | [Five plans on local PostgreSQL](#tickets-migration-declaration-2026-12-30) matched scenario selection. No model review | [Reuse the checks](../../docs/roadmap.md#declarative-migrations) on a second table |
 | Held-out generalization | Deferred to [Phase 10](phase7-10-handoff.md#phase-10--decide-whether-to-generalize) | No held-out results recorded | Meet the Phase 9 criteria first |
 | Strong reference model | Unrun. An October comparison was [planned and not run](../results/results.md#configuration-kb-not-run-0820) | None | Fix the model, cases and budget, then get approval |
 | Fine-tuning | Deferred | None | Revisit if held-out results justify it |
@@ -56,6 +57,22 @@ The Phase 9 offline check reached the expected first retry in all eight cells se
 - Offline run `runs/phase9-offline-portability-01` reached the expected first retry for all eight cells with zero model or service calls. All four A/B pairs had matching fingerprints at code SHA-256 `3e9e47d4d4975ff2bc5f1625fabd2990ac8a118a703f144b12c4d9fef97a23b4`. Two historical reply pins matched across four cells. The other two drafts have no historical pin, and the Phase 5 response schema remains unknown. The live comparison remains unrun and requires new approval.
 - A clean Linux snapshot of `9905e40` with the tracked changes and three new code and test files, without local data, used offline locked sync, CPython 3.12.9, uv 0.9.26 and `PYTHONUTF8=1`. All 1,350 CPU tests passed in 36.23 s with zero skips (1,280 unit and 70 replay). The 189 deselected tests comprised 184 integration and 5 local tests. The portable selection passed 116 of 116 on Linux, and CLI replay showed five fixtures and shut down cleanly on SIGINT. The tier checker passed 18 of 18 cases and Ruff passed. macOS, Windows and WSL2 remain unverified.
 - The full local Linux suite passed all 1,539 tests with zero skips. Scripted `rename-note` run `20261228-102512-agent-loop-scripted` had eight failed checks and one refused contract check on attempt 1. Attempt 2 passed all 34 project-runner checks. The separate Saleor regression judge was not run.
+
+### Tickets migration declaration, 2026-12-30
+
+All 1,343 CPU tests and all 37 [Tickets integration tests](../../tests/apps/test_ticket_runs.py) passed on Linux. The integration tests used a temporary PostgreSQL 14.25 server and both Django app versions. Docker was unavailable, so this run did not exercise the Compose image. The [declaration tests](../../tests/definitions/test_migration.py) and [CLI tests](../../tests/apps/test_application_boundary.py) cover invalid inputs and selection.
+
+For each plan, the ordered check names and outcomes matched between `--scenario tickets-rename-memo` and [`--migration`](../../examples/apps/tickets/migration.toml). This project wrote the app, plans and checks. These results cover the exercised data and sequential requests only.
+
+| Plan | Checks per run | Result through both paths |
+|---|---:|---|
+| Staged | 43 | Runner PASS, no second judge |
+| Immediate rename | 24 | All four cross-version cases failed |
+| Copy without synchronization | 34 | All four cross-version cases failed |
+| Early contract | 29 | The retirement gate refused the contract |
+| Missing column | 28 | Column and preservation checks failed during expansion |
+
+No agent input or research baseline changed. Whether a declaration improves model repairs remains untested. Phase 9 stays paused and needs a new offline check before resuming.
 
 ### Tickets schema comparison, 2026-12-28
 

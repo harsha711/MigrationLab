@@ -59,8 +59,14 @@ def cmd_staged(args) -> int:
     from .definitions import plans, scenarios
 
     def go(log):
-        scenario = getattr(args, "scenario", None)
-        sc = scenarios.get_staged(scenario)
+        migration = getattr(args, "migration", None)
+        if migration is None:
+            scenario = getattr(args, "scenario", None)
+            sc = scenarios.get_staged(scenario)
+        else:
+            sc, declaration = scenarios.load_migration(migration)
+            scenario = sc.id
+            log.write_json("migration.json", declaration)
         if sc.app_id != "saleor" and not all((args.plan, args.tests, args.provenance)):
             raise ValueError(f"staged scenario {sc.id} requires --plan, --tests and --provenance")
         rows = getattr(args, "rows", 0)
@@ -149,8 +155,11 @@ def main(argv=None) -> int:
     s.add_argument("--plan", help="migration plan JSON (required for Tickets)")
     s.add_argument("--tests", help="additional checks JSON (required for Tickets)")
     s.add_argument("--provenance", help="plan provenance (required for Tickets)")
-    s.add_argument("--scenario", default="rename-note",
-                   help="schema change under review (see migproto/definitions/scenarios.py)")
+    target = s.add_mutually_exclusive_group()
+    target.add_argument("--scenario", default="rename-note",
+                        help="bundled scenario id (default: rename-note)")
+    target.add_argument("--migration", metavar="FILE",
+                        help="TOML migration declaration (Tickets rename only)")
     s.add_argument("--strict", action="store_true",
                    help="run the selected scenario's strict checks when supported")
     s.add_argument("--seed", type=int, default=0,

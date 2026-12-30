@@ -1,6 +1,7 @@
 """Tickets is available for staged execution and excluded from Saleor review surfaces."""
 
 import json
+import tomllib
 from types import SimpleNamespace
 
 import pytest
@@ -8,10 +9,12 @@ import pytest
 from migproto import cli, runner_api
 from migproto.agents.prompts import request
 from migproto.apps.saleor import saleor_tests
-from migproto.core.config import PROPOSALS, WORKTREES
+from migproto.core.config import PROPOSALS, ROOT, WORKTREES
+from migproto.core.runlog import RunLog
 from migproto.definitions import scenarios
 
 TICKETS = "tickets-rename-memo"
+MIGRATION = ROOT / "examples" / "apps" / "tickets" / "migration.toml"
 
 
 def test_tickets_scenario_uses_a_separate_staged_catalogue():
@@ -62,8 +65,8 @@ def test_saleor_request_app_validation_keeps_existing_payloads():
 
 
 @pytest.fixture
-def staged_capture(monkeypatch):
-    log = object()
+def staged_capture(monkeypatch, tmp_path):
+    log = RunLog("staged", root=tmp_path)
     calls = []
 
     def execute(plan, **kwargs):
@@ -76,12 +79,13 @@ def staged_capture(monkeypatch):
 
 
 @pytest.mark.parametrize("missing", ["--plan", "--tests", "--provenance"])
-def test_tickets_requires_explicit_staged_inputs(staged_capture, missing):
+@pytest.mark.parametrize("target, value", [("--scenario", TICKETS), ("--migration", str(MIGRATION))])
+def test_tickets_requires_explicit_staged_inputs(staged_capture, missing, target, value):
     inputs = {"--plan": "nonexistent-plan.json", "--tests": "nonexistent-tests.json",
               "--provenance": "manual"}
     del inputs[missing]
     with pytest.raises(ValueError, match="requires --plan, --tests and --provenance"):
-        cli.main(["staged", "--scenario", TICKETS, *(item for pair in inputs.items() for item in pair)])
+        cli.main(["staged", target, value, *(item for pair in inputs.items() for item in pair)])
     assert staged_capture == []
 
 
@@ -133,3 +137,42 @@ def test_staged_unknown_scenario_is_refused_before_execution(staged_capture):
     with pytest.raises(KeyError, match="unknown scenario"):
         cli.main(["staged", "--scenario", "missing"])
     assert staged_capture == []
+
+
+def test_staged_migration_uses_tickets_inputs_and_records_declaration(staged_capture):
+    bundled = PROPOSALS / "scripted" / TICKETS
+    assert cli.main(["staged", "--migration", str(MIGRATION),
+                     "--plan", str(bundled / "staged.json"),
+                     "--tests", str(bundled / "tester.json"),
+                     "--provenance", "manual"]) == {"runner_verdict": "pass"}
+    (plan, kwargs), = staged_capture
+    assert plan == json.loads((bundled / "staged.json").read_text())
+    assert kwargs["extra_tests"] == json.loads((bundled / "tester.json").read_text())
+    assert kwargs["scenario"] == TICKETS
+    assert kwargs["rows"] == 0
+    assert kwargs["run_context"].provenance == "manual"
+    artifact = kwargs["run_context"].log.dir / "migration.json"
+    assert json.loads(artifact.read_text()) == tomllib.loads(MIGRATION.read_text())
+
+
+def test_staged_migration_conflicts_with_scenario(staged_capture, capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["staged", "--scenario", "rename-note", "--migration", str(MIGRATION)])
+    assert exc.value.code == 2
+    assert "not allowed with argument --scenario" in capsys.readouterr().err
+    assert staged_capture == []
+
+
+@pytest.mark.parametrize("contents", [None, "[", 'app = "saleor"'],
+                         ids=["missing", "malformed", "invalid"])
+def test_staged_bad_migration_is_an_error_before_execution(monkeypatch, tmp_path, contents):
+    migration = tmp_path / "migration.toml"
+    if contents is not None:
+        migration.write_text(contents)
+    log = RunLog("staged", root=tmp_path)
+    monkeypatch.setattr(cli, "RunLog", lambda command: log)
+    monkeypatch.setenv("MIGPROTO_LOCK_PATH", str(tmp_path / "lock"))
+    monkeypatch.setattr(runner_api, "execute_plan", lambda *a, **kw: pytest.fail("executed a plan"))
+    assert cli.main(["staged", "--migration", str(migration)]) == 2
+    assert json.loads((log.dir / "summary.json").read_text())["verdict"] == "ERROR"
+    assert not (log.dir / "migration.json").exists()

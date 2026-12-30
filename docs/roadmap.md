@@ -13,6 +13,21 @@ We want outside contributors to help build this. They need stable interfaces and
 - [ ] **Replace `pglast` later** with a permissively licensed alternative, after tests show parity in behavior and guards. See the [replacement scope](guides/pglast.md#replacement-scope).
 - [x] **State the goal in the README** and ask for help with it.
 
+### Declarative migrations
+
+Describe the change once and try several ways to deliver it. A client tells us how to run the application. A [migration declaration](../examples/apps/tickets/migration.toml) says what must change and what must stay true. A plan supplies the SQL and rollout steps. The runner judges each plan against the same requirements.
+
+For example, replacing `memo` with `internal_memo` could mean a rename or discarding one field and adding another. The final column names look identical. Declaring a rename tells the runner to check that each ticket keeps its value and that both app versions can read each other's writes during the rollout.
+
+- [x] **Define a versioned declaration** for a nullable text rename. Reject unknown fields, unsupported changes and attempts to turn off mandatory checks before execution.
+- [x] **Prove the [Tickets example](guides/running.md#tickets) on PostgreSQL.** [All five plans](../research/decisions/adaptive-migration-review.md#tickets-migration-declaration-2026-12-30) produced matching checks and outcomes through `--migration` and `--scenario`. Runner PASS for the staged plan, no second judge. Each bad plan reached its intended failure or refusal.
+- [ ] **Reuse the rename checks across clients.** Take table, key and column names from a validated declaration. Prove the same checks work on a second table with different names.
+- [ ] **Separate schema and data checks.** Have database adapters report column types, nullability and constraints. A column with no null values can still allow future nulls. Test both cases and report unavailable evidence as “not checked”.
+- [ ] **Support requirements that change by stage.** Compare adding a required column immediately with allowing nulls until backfill finishes. Give each a passing plan and a plan that violates the requirement at a specific stage.
+- [ ] **Compose changes across tables.** Start with moving a column. For duplicate merges, require explicit rules for choosing a survivor, resolving conflicts and preserving references.
+- [ ] **Suggest declarations from schema differences.** Ask for intent when multiple transformations fit the same target. Never infer permission to discard data.
+- [ ] **Build evaluation cases from declarations.** Compare human and model plans against the same checks, including known failures. Measure whether structured input helps repairs under matched budgets.
+
 ### Databases
 
 - [ ] **Widen the [database interface](../migproto/databases/base.py)**, with PostgreSQL still passing every test. Cover creating and dropping run databases, seeding, column details, connection errors, SQL parsing and the safety guards.

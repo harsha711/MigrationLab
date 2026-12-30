@@ -77,17 +77,27 @@ uv pip install --python examples/apps/tickets/.venv/bin/python -r examples/apps/
 docker compose up -d --wait db
 ```
 
-Run the staged plan:
+Run the staged plan against the [Tickets migration declaration](../../examples/apps/tickets/migration.toml).
 
 ```bash
 env -u UV_PROJECT_ENVIRONMENT uv run --no-sync migproto staged \
-  --scenario tickets-rename-memo \
+  --migration examples/apps/tickets/migration.toml \
   --plan research/scenarios/proposals/scripted/tickets-rename-memo/staged.json \
   --tests research/scenarios/proposals/scripted/tickets-rename-memo/tester.json \
   --provenance scripted
 ```
 
 It should exit 0. Replace `staged.json` with `immediate.json` to see the old app break; that run should exit 1.
+
+Keep the declaration fixed when comparing plans. You can replace `--migration examples/apps/tickets/migration.toml` with `--scenario tickets-rename-memo` to select the same checks by name. Choose one option per run.
+
+**What the file controls**
+
+- `[change]` identifies the operation, table and row key. `[source]` and `[target]` describe the column before and after the rename.
+- `[requirements]` records the guarantees each plan must satisfy. The runner checks existing rows and values by ID, exercises creates and updates in both directions, and checks that the source column is gone after retirement. New rows created by the checks are expected, so the total row count can grow.
+- Version 1 accepts only this Tickets mapping with all five requirements set to `true`. Unknown fields, unsupported mappings and disabled checks cause a command error (exit 2) before a database is created. Valid declarations are saved as `migration.json` in the run directory. SQL belongs in the plan.
+
+The [roadmap](../roadmap.md#declarative-migrations) describes how to extend this to other tables and operations. Checks exercise a sequence of requests and do not establish concurrent safety.
 
 Report a success as **"Runner PASS, no second judge"**, because this project wrote the app, plans and checks. Tickets does not accept model reviews, strict checks, `--rows`, `--seed` or `--keep-db`. [More about Tickets](adapters.md#tickets-the-second-application).
 

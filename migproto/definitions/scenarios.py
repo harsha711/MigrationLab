@@ -16,8 +16,10 @@ research/scenarios/proposals/manual/scenarios/<id>.json; neither may be shown to
 
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from ..core.config import VENDOR, WORKTREES
+from . import migration
 from .merge_data import seed_groups
 
 APP_LABEL = "account"
@@ -303,20 +305,41 @@ SCENARIOS: dict[str, Scenario] = {s.id: s for s in [
 
 DEFAULT = "rename-note"
 
-_TICKETS_RENAME_MEMO = Scenario(
-    id="tickets-rename-memo",
-    title="Tickets: rename memo to internal_memo",
-    app_id="tickets",
-    change={"description": "Rename the Ticket.memo field to internal_memo.",
-            "table": "tickets_ticket", "old_column": "memo", "new_column": "internal_memo"},
-    old_version="tickets-old",
-    variants={"state_only": Variant("tickets-new", "0002_rename_memo"),
-              "apply": Variant("tickets-immediate", "0002_rename_memo")},
-    cases=("old_write_new_read", "new_write_old_read", "old_create_new_read", "new_create_old_read"),
-    preserve=("memo", "internal_memo"),
-    present_after_contract=("internal_memo",),
-    absent_after_contract=("memo",),
+_TICKETS_BINDING = migration.NullableTextRename(
+    app="tickets", table="tickets_ticket", key="id", source="memo", target="internal_memo",
 )
+
+
+def _tickets_rename_memo(rename: migration.NullableTextRename) -> Scenario:
+    return Scenario(
+        id="tickets-rename-memo",
+        title=f"Tickets: rename {rename.source} to {rename.target}",
+        app_id=rename.app,
+        change={"description": f"Rename the Ticket.{rename.source} field to {rename.target}.",
+                "table": rename.table, "old_column": rename.source, "new_column": rename.target},
+        old_version="tickets-old",
+        variants={"state_only": Variant("tickets-new", "0002_rename_memo"),
+                  "apply": Variant("tickets-immediate", "0002_rename_memo")},
+        cases=("old_write_new_read", "new_write_old_read", "old_create_new_read",
+               "new_create_old_read"),
+        preserve=(rename.source, rename.target),
+        present_after_contract=(rename.target,),
+        absent_after_contract=(rename.source,),
+    )
+
+
+_TICKETS_RENAME_MEMO = _tickets_rename_memo(_TICKETS_BINDING)
+
+
+def load_migration(path: str | Path) -> tuple[Scenario, dict]:
+    """Compile a declaration against the registered app versions and checks."""
+    rename, data = migration.load(path)
+    if rename.app != _TICKETS_BINDING.app:
+        raise ValueError(f"no registered migration binding for app {rename.app!r}")
+    if rename != _TICKETS_BINDING:
+        raise ValueError("Tickets only supports tickets_ticket.memo -> internal_memo with key id")
+    return _tickets_rename_memo(rename), data
+
 
 # Register every variant worktree (rename-note's are already in config.WORKTREES).
 for _s in SCENARIOS.values():
