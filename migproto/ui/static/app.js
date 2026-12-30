@@ -205,7 +205,7 @@ async function pageRuns() {
   const rows = runs.map((d) => {
     const search = `${d.run_id} ${d.verdict || ""} ${d.source_kind} ${d.model || "scripted"}`.toLowerCase();
     return `<tr class="link run-row" data-href="#/run/${enc(d.run_id)}" data-search="${esc(search)}" data-verdict="${esc(d.verdict || "")}" data-kind="${esc(d.source_kind)}">
-      <td><input type="checkbox" class="pick" value="${esc(d.run_id)}" aria-label="select for compare" ${isOtherApp({meta: d}) ? `disabled title="Comparisons cover Saleor reviews only"` : ""}></td>
+      <td><input type="checkbox" class="pick" value="${esc(d.run_id)}" aria-label="Select ${esc(d.run_id)} for compare" ${isOtherApp({meta: d}) ? `disabled title="Comparisons cover Saleor reviews only"` : ""}></td>
       <td><a href="#/run/${enc(d.run_id)}"><strong>${esc(d.run_id)}</strong></a><small class="cell-sub">${d.attempt_count} attempt${d.attempt_count === 1 ? "" : "s"}</small></td>
       <td>${verdictBadge(d.verdict)}</td><td>${typeBadges({source_kind: d.source_kind, meta: {model: d.model, app_id: d.app_id, verdict: d.verdict}})}</td>
       <td>${d.elapsed_s == null ? "—" : `${nr(d.elapsed_s)} s`}</td><td>${d.checks_total ?? "—"}</td><td>${d.checks_failed ?? "—"}</td><td><a class="open-run-link" href="#/run/${enc(d.run_id)}">Open <b aria-hidden="true">→</b></a></td></tr>`;
@@ -215,7 +215,7 @@ async function pageRuns() {
       <select id="verdict-filter" aria-label="Filter by verdict"><option value="">All outcomes</option><option>PASS</option><option>FAIL</option><option>INCOMPLETE</option><option>REPRODUCED</option><option>ERROR</option></select>
       <select id="kind-filter" aria-label="Filter by source"><option value="">All sources</option><option value="fixture">Recorded fixtures</option><option value="local_run">Local runs</option></select></div>
     <div class="card table-wrap runs-card"><table>
-      <tr><th><span class="sr-only">Compare</span></th><th>review</th><th>recorded outcome</th><th>source & model</th><th>elapsed</th><th>checks</th><th title="Includes every recorded attempt; the outcome column is the final recorded verdict.">failed checks*</th><th><span class="sr-only">Open</span></th></tr>
+      <tr><th scope="col"><span class="sr-only">Compare</span></th><th scope="col">review</th><th scope="col">recorded outcome</th><th scope="col">source & model</th><th scope="col">elapsed</th><th scope="col">checks</th><th scope="col" title="Includes every recorded attempt; the outcome column is the final recorded verdict.">failed checks*</th><th scope="col"><span class="sr-only">Open</span></th></tr>
       ${rows || `<tr><td colspan="8" class="muted">No finished runs in examples/ or runs/.</td></tr>`}
     </table></div>
     <p class="muted">* Counts failures in every recorded attempt. The outcome is the final one.</p>

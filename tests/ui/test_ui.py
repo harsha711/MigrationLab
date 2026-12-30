@@ -117,6 +117,27 @@ def test_run_list_does_not_load_every_run():
     assert "Promise.all" not in page and "getRun(" not in page
 
 
+def test_run_table_checkbox_labels_include_escaped_run_id():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    page = js[js.index("async function pageRuns()"):js.index("function filterRuns")]
+    checkbox = re.search(r'<input\b[^>]*class="pick"[^>]*>', page)
+    assert checkbox is not None
+    label = re.search(r'aria-label="([^"]+)"', checkbox.group(0))
+    assert label is not None and "${esc(d.run_id)}" in label.group(1)
+    assert "isOtherApp({meta: d})" in checkbox.group(0) and "disabled" in checkbox.group(0)
+
+
+def test_run_table_column_headers_have_scope():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    page = js[js.index("async function pageRuns()"):js.index("function filterRuns")]
+    table = re.search(
+        r'<div class="card table-wrap runs-card"><table>(.*?)</table></div>', page, re.S)
+    assert table is not None
+    headers = re.findall(r"<th\b[^>]*>", table.group(1))
+    assert len(headers) == 8
+    assert all(re.search(r'\bscope="col"', tag) for tag in headers)
+
+
 def test_checks_page_separates_app_paths_from_the_attempt_outcome():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     page = js[js.index("async function pageMatrix"):js.index("async function pageEvidence")]
