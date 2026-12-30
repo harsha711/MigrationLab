@@ -26,6 +26,7 @@ Last reviewed 2026-12-30. See the [verification record](#verification-record) an
 | Support for other databases and client applications | **Next standing goal.** Proposed. Only PostgreSQL works, with two Django apps. [`MigrationEngine`](../../migproto/runner/migration_engine.py) covers three migration operations, implemented for Django only. `DatabaseAdapter` covers three operations, [running guarded SQL, listing columns](../../docs/guides/adapters.md) and, for Tickets only, [describing the schema](#tickets-schema-comparison-2026-12-28) | None on any other database or framework | Follow the [to-do list](../../docs/roadmap.md) |
 | Declarative migrations | [Version 1](../../docs/guides/running.md#tickets) is opt-in via `staged --migration FILE`. Two registered Tickets layouts share nullable text rename checks. The default remains Saleor `rename-note` | [Seven plans on local PostgreSQL](#shared-rename-checks-2026-12-30) matched scenario selection. No model review | [Generalize schema evidence](../../docs/roadmap.md#declarative-migrations) and try another real client |
 | Final column verification | [Column type and nullability](../../docs/guides/adapters.md#final-column-requirements) are required after completion in `add-required-column` and `backfill-then-required`. Existing row checks still apply during the rollout | [CPU and PostgreSQL evidence](#final-column-checks-2026-12-30). No model review | Verify other constraints and declare which requirements apply at each stage |
+| Runner and guard fixes from the test audit | An app that should be running but has crashed is now an `error` in Saleor runs. Before, its smoke test was left out and the run could pass. The SQL guard also refuses commented, quoted-language and `dblink_*` forms, and run database names that could change the connection URL | [CPU tests only](#test-audit-fixes-2026-12-30) | Run the integration tier and the scripted loop before merging |
 | Held-out generalization | Deferred to [Phase 10](phase7-10-handoff.md#phase-10--decide-whether-to-generalize) | No held-out results recorded | Meet the Phase 9 criteria first |
 | Strong reference model | Unrun. An October comparison was [planned and not run](../results/results.md#configuration-kb-not-run-0820) | None | Fix the model, cases and budget, then get approval |
 | Fine-tuning | Deferred | None | Revisit if held-out results justify it |
@@ -58,6 +59,17 @@ The Phase 9 offline check reached the expected first retry in all eight cells se
 - Offline run `runs/phase9-offline-portability-01` reached the expected first retry for all eight cells with zero model or service calls. All four A/B pairs had matching fingerprints at code SHA-256 `3e9e47d4d4975ff2bc5f1625fabd2990ac8a118a703f144b12c4d9fef97a23b4`. Two historical reply pins matched across four cells. The other two drafts have no historical pin, and the Phase 5 response schema remains unknown. The live comparison remains unrun and requires new approval.
 - A clean Linux snapshot of `9905e40` with the tracked changes and three new code and test files, without local data, used offline locked sync, CPython 3.12.9, uv 0.9.26 and `PYTHONUTF8=1`. All 1,350 CPU tests passed in 36.23 s with zero skips (1,280 unit and 70 replay). The 189 deselected tests comprised 184 integration and 5 local tests. The portable selection passed 116 of 116 on Linux, and CLI replay showed five fixtures and shut down cleanly on SIGINT. The tier checker passed 18 of 18 cases and Ruff passed. macOS, Windows and WSL2 remain unverified.
 - The full local Linux suite passed all 1,539 tests with zero skips. Scripted `rename-note` run `20261228-102512-agent-loop-scripted` had eight failed checks and one refused contract check on attempt 1. Attempt 2 passed all 34 project-runner checks. The separate Saleor regression judge was not run.
+
+### Test audit fixes, 2026-12-30
+
+An audit of the test suite found four bugs. Each fix has a regression test that failed first.
+
+- **Crashed app.** The Saleor runner smoke-tested an app only if it was up, so a crash after retirement left no failed check. It now tracks what the plan deployed and retired, as Tickets already did, for both the old and the new app.
+- **SQL guard.** It is still a denylist, not a sandbox. None of the 555 SQL statements found in the repository's JSON files is newly refused.
+- **Review budget.** A `max_wall_seconds` of NaN disabled the wall limit. It must now be positive and finite.
+- **v0 records in the UI.** A failure with no recorded outcome was shown as "failed". It is now "not passed", with the outcome left unknown.
+
+All 1,436 CPU tests passed on Linux. The crash was simulated with stand-in apps. The integration tier and the scripted agent loop were not run, because Docker was unavailable. Earlier recorded runs were not rechecked for a crashed app.
 
 ### Final column checks, 2026-12-30
 
