@@ -149,3 +149,9 @@ def test_continue_from_loads_the_selected_plan_and_runner_outcome(tmp_path):
     }})
     assert plan["plan_id"] == "a2-parent"
     assert feedback["failed_checks"] == [{"name": "case.old_write_new_read"}]
+
+
+@pytest.mark.parametrize("wall", [float("nan"), float("inf"), float("-inf"), 0, -1, "60"])
+def test_the_wall_budget_must_be_a_positive_finite_number(wall):
+    with pytest.raises(ValueError, match="max_wall_seconds must be"):
+        ReviewBudget.from_dict({"max_wall_seconds": wall})

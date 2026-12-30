@@ -1,6 +1,7 @@
 """Shared model-call budget for one migration review."""
 
 from dataclasses import asdict, dataclass, field
+import math
 import threading
 import time
 from typing import Literal
@@ -73,8 +74,8 @@ class ReviewBudget:
                for name in ("max_revisions", "max_model_calls", "max_total_tokens")):
             raise ValueError("revision, call and token budgets must be non-negative integers")
         if not isinstance(budget.max_wall_seconds, (int, float)) \
-                or budget.max_wall_seconds <= 0:
-            raise ValueError("max_wall_seconds must be positive")
+                or not 0 < budget.max_wall_seconds < math.inf:   # also refuses NaN
+            raise ValueError("max_wall_seconds must be a positive, finite number")
         return budget
 
     @property
