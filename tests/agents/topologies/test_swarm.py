@@ -5,9 +5,7 @@ import json
 
 import pytest
 from agent_fakes import fake_runner as _runner
-from prompt_helpers import FORBIDDEN_PATHS
-from prompt_helpers import scripted_answers as _scripted_answers
-from prompt_helpers import verdict_labels as _verdict_labels
+from prompt_helpers import answers_in
 from swarm_fakes import REQUEST, SwarmLLM, add, report
 from swarm_fakes import swarm_plan as plan
 
@@ -127,8 +125,7 @@ def test_swarm_prompts_contain_no_answers(monkeypatch, tmp_path, scenario_id):
                              scenario=scenario_id)
     assert len(result["attempts"]) == 3 and "selector-2" in llm.prompts, result["reason"]
     rendered = "\n".join(llm.prompts.values())
-    for needle in [*FORBIDDEN_PATHS, *_scripted_answers(), *_verdict_labels()]:
-        assert needle not in rendered, needle[:80]
+    assert answers_in(rendered) == []
 
 
 # --- version 2 ------------------------------------------------------------------------------

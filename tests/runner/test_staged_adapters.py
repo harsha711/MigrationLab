@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from migproto import runner_api
 from migproto.core.config import PROPOSALS
 from migproto.databases.postgresql import db
 from migproto.core.runlog import RunLog
@@ -51,6 +52,8 @@ class World:
 
     def __init__(self):
         self.trace, self.replies, self.manage_logs = [], {}, []
+        self.column_names = None
+        self.checked = []   # every scenario check the runner asked for: (name, *arguments)
         self.old_up, self.renamed, self.lost = False, False, False
         self.rowcounts = [100, 0]
         self.sql_error = None
@@ -66,8 +69,16 @@ class World:
         self.renamed |= statements == CONTRACT
         return [{"sql": s, "rowcount": -1} for s in statements]
 
+    def record(self, name):
+        def check(ctx, *args, provenance=None):
+            self.checked.append((name, *args, provenance) if provenance else (name, *args))
+            return True
+        return check
+
     def columns(self, dbname, table):
         self.trace.append(("columns", dbname, table))
+        if self.column_names:
+            return self.column_names
         return ["id", "customer_note"] if self.renamed else ["id", "note", "customer_note"]
 
     def column_schema(self, dbname, table):
@@ -129,7 +140,7 @@ def world(monkeypatch):
                             expected={1: "a note"}, is_deployed=False, is_retired=False))
     for name in ("snapshot_columns", "app_smoke", "preservation", "columns_agree", "run_case",
                  "not_null"):
-        monkeypatch.setattr(staged.checks, name, lambda *a, **k: True)
+        monkeypatch.setattr(staged.checks, name, w.record(name))
     return w
 
 
@@ -197,6 +208,21 @@ def test_unavailable_final_schema_is_not_checked_and_cannot_pass(world, run, pro
     assert check["outcome"] == "error"
     assert check["error"] == f"not checked: {reason}"
     assert check["observed"] == {"table": "account_user", "columns": None}
+
+
+PROFILE = "account_customerprofile"
+DATA_CHECKS = ("not_null", "unchanged", "moved", "tables_agree", "columns_after_contract")
+
+
+@pytest.fixture
+def run_scenario(world, tmp_path, monkeypatch):
+    """Like `run`, for any scenario and with tester proposals. No check looks at a database."""
+    for name in DATA_CHECKS:
+        monkeypatch.setattr(staged.checks, name, world.record(name))
+
+    def go(scenario, *stages, tests=None):
+        return staged.run(RunLog("t", root=tmp_path), plan(*stages), tests, scenario=scenario)
+    return go
 
 
 def migrate(target):
@@ -281,6 +307,104 @@ def test_an_app_that_should_not_be_running_is_not_smoke_tested(smoke, tmp_path):
     staged.run(smoke.log, plan(*FULL[:2], RETIRE, FULL[-1], DEPLOY), None, scenario="rename-note")
     smokes = [c["name"] for c in smoke.log.checks if c["name"].endswith("_smoke")]
     assert smokes == ["S0.old_smoke", "expand.old_smoke", "deploy.new_smoke"]
+
+
+# --- which checks a run asks for. `world` replaces the checks, so the lists are the assertion ---
+
+def asked(world, *names):
+    return [c for c in world.checked if c[0] in names]
+
+
+def test_a_rename_plan_checks_the_data_at_every_stage(world, run):
+    assert run(*FULL)[0]["ok"]
+    assert asked(world, "preservation", "columns_agree", "app_smoke") == [
+        ("app_smoke", "old", "S0"), ("preservation", "note", "S0"),
+        ("app_smoke", "old", "expand"), ("preservation", "note", "expand"),
+        ("columns_agree", "backfill"), ("preservation", "customer_note", "backfill"),
+        ("app_smoke", "new", "deploy"), ("app_smoke", "old", "deploy"),
+        ("columns_agree", "deploy"), ("preservation", "customer_note", "deploy"),
+        ("preservation", "note", "deploy"),
+        ("preservation", "note", "rollback"), ("app_smoke", "old", "rollback"),
+        ("app_smoke", "new", "rollback"),
+        ("app_smoke", "new", "retire"),
+        ("preservation", "customer_note", "contract"), ("app_smoke", "new", "contract")]
+
+
+@pytest.mark.parametrize("scenario, columns, expected", [
+    ("backfill-then-required", ["id", "note", "marketing_opt_in"], [
+        ("snapshot_columns", ()), ("preservation", "note", "S0"),
+        ("preservation", "note", "expand"),
+        ("preservation", "note", "backfill"),
+        ("not_null", "backfill", "marketing_opt_in"),
+        ("preservation", "note", "deploy"), ("not_null", "deploy", "marketing_opt_in"),
+        ("preservation", "note", "contract"), ("not_null", "contract", "marketing_opt_in"),
+        ("columns_after_contract", "contract", ("marketing_opt_in",), ())]),
+    ("unique-last-name", ["id", "note", "last_name"], [
+        ("snapshot_columns", ("last_name",)), ("preservation", "note", "S0"),
+        ("preservation", "note", "expand"), ("unchanged", "expand", "last_name"),
+        ("preservation", "note", "backfill"), ("unchanged", "backfill", "last_name"),
+        ("preservation", "note", "deploy"), ("unchanged", "deploy", "last_name"),
+        ("preservation", "note", "contract"), ("unchanged", "contract", "last_name"),
+        ("columns_after_contract", "contract", (), ())]),
+    ("move-columns", ["id", "note", "language_code"], [
+        ("snapshot_columns", ()), ("preservation", "note", "S0"),
+        ("preservation", "note", "expand"),
+        ("preservation", "note", "backfill"),
+        ("moved", "backfill", PROFILE), ("tables_agree", "backfill", PROFILE),
+        ("preservation", "note", "deploy"),
+        ("moved", "deploy", PROFILE), ("tables_agree", "deploy", PROFILE),
+        ("preservation", "note", "contract"),
+        ("moved", "contract", PROFILE), ("tables_agree", "contract", PROFILE),
+        ("columns_after_contract", "contract", (), ("note", "language_code"))]),
+])
+def test_other_scenarios_check_their_own_data_rules(world, run_scenario, scenario, columns,
+                                                     expected):
+    world.column_names = columns
+    run_scenario(scenario, *FULL[:3], RETIRE, FULL[-1])
+    assert asked(world, "snapshot_columns", "preservation", *DATA_CHECKS) == expected
+
+
+@pytest.mark.parametrize("stage, missing, check", [
+    ("expand", "note", "expand.old_column_present"),
+    ("backfill", "customer_note", "backfill.both_columns_present"),
+])
+def test_a_rename_stage_that_lost_a_column_fails(world, run, stage, missing, check):
+    world.column_names = [c for c in ["id", "note", "customer_note"] if c != missing]
+    result, checks = run(*FULL)
+    assert checks[check]["outcome"] == "fail" and not result["ok"]
+
+
+TESTER = {"provenance": "agent:m",
+          "checks": ["old_write_new_read", "old_write_old_read", "no_such_case"],
+          "custom_cases": [{"id": "mine", "steps": [{"app": "old", "op": "read", "user": "A"}]}]}
+
+
+@pytest.mark.parametrize("scenario, tests, added", [
+    ("rename-note", None, []),
+    ("rename-note", {"provenance": "agent:m", "checks": [], "custom_cases": []}, []),
+    # Each scenario already requires one of the two known cases. It stays the runner's own.
+    ("rename-note", TESTER, ["old_write_old_read", "tester.mine"]),
+    ("drop-column", TESTER, ["old_write_new_read", "tester.mine"]),
+])
+def test_a_testers_cases_are_added_to_the_mandatory_ones(world, run_scenario, scenario, tests,
+                                                          added):
+    world.column_names = ["id", "note", "customer_note"]
+    run_scenario(scenario, *FULL[:3], RETIRE, tests=tests)
+    ran = [(case, provenance) for _, case, _, provenance in asked(world, "run_case")]
+    mandatory = [(case, "manual") for case in scenarios.get(scenario).cases]
+    assert mandatory and ran == mandatory + [(case, "agent:m") for case in added]
+
+
+@pytest.mark.parametrize("outcome", ["fail", "refused", "error"])
+def test_every_outcome_except_pass_fails_the_run(world, tmp_path, monkeypatch, outcome):
+    log = RunLog("t", root=tmp_path)
+    monkeypatch.setattr(staged.checks, "columns_agree", lambda ctx, sid: log.check(
+        f"{sid}.columns_agree", False, outcome=outcome))
+    report = runner_api.execute_plan(plan(*FULL[:3], RETIRE), scenario="rename-note",
+                                     run_context=runner_api.RunContext(log))
+    assert (report.ok, report.verdict) == (False, outcome)
+    assert {c["name"] for c in report.failed_checks} == {"backfill.columns_agree",
+                                                         "deploy.columns_agree"}
 
 
 def test_no_rollback_stage_means_no_reverse(world, run):

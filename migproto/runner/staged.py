@@ -198,7 +198,19 @@ class _SaleorRun:
         return AppServer(role, version, port, dbname, log_path)
 
     @staticmethod
-    def retired(ctx, sid, new):
+    def rolled_back(ctx, sid):
+        """The migration is reversed and the new app is stopped."""
+        checks.preservation(ctx, "note", sid)
+        if not ctx.is_retired:
+            checks.app_smoke(ctx, "old", sid)
+
+    @staticmethod
+    def redeployed(ctx, sid):
+        """The migration is applied again and the new app is back."""
+        checks.app_smoke(ctx, "new", sid)
+
+    @staticmethod
+    def retired(ctx, sid):
         ctx.is_retired = True
         if ctx.is_deployed:
             checks.app_smoke(ctx, "new", sid)
@@ -235,7 +247,7 @@ class _SaleorRun:
         checks.preservation(ctx, "note", "S0")
         return ctx
 
-    def after_sql(self, log, ctx, sc, dbname, st, old, new, database):
+    def after_sql(self, log, ctx, sc, dbname, st, database):
         sid = st["id"]
         state = _introspect(log, dbname)
         cols = database.columns(dbname, "account_user")
@@ -246,7 +258,7 @@ class _SaleorRun:
         else:
             _after_sql_stage(ctx, sc, st, sid, cols)
 
-    def deployed(self, log, ctx, sc, dbname, sid, old, tests, provenance, database):
+    def deployed(self, log, ctx, sc, dbname, sid, tests, provenance, database):
         ctx.is_deployed = True
         checks.app_smoke(ctx, "new", sid)
         if not ctx.is_retired:
@@ -321,15 +333,15 @@ class _TicketsRun:
         return record_checks.start(log, dbname, sc, new_version, servers, template_db,
                                    self.reader, sources)
 
-    def after_sql(self, log, ctx, sc, dbname, st, old, new, database):
+    def after_sql(self, log, ctx, sc, dbname, st, database):
         state = self.introspect(log, dbname)
         log.event("schema", stage=st["id"], schema_state=state)
         record_checks.after_sql(ctx, st)
 
-    def deployed(self, log, ctx, sc, dbname, sid, old, tests, provenance, database):
+    def deployed(self, log, ctx, sc, dbname, sid, tests, provenance, database):
         record_checks.deployed(ctx, sid)
 
-    def retired(self, ctx, sid, new):
+    def retired(self, ctx, sid):
         record_checks.retired(ctx, sid)
 
     def finish(self, log, ctx, sc, dbname, plan):
@@ -500,7 +512,7 @@ def _execute(log, plan, tests, provenance, keep_db, sc, strict, rows, seed, data
                 halted = f"stage {sid} failed to execute"
                 halted_step = sid
                 break
-            app.after_sql(log, ctx, sc, dbname, st, old, new, database)
+            app.after_sql(log, ctx, sc, dbname, st, database)
 
         elif kind == "deploy_new":
             sqlm = migrations.sqlmigrate(new_version, variant.migration, dbname)
@@ -556,7 +568,7 @@ def _execute(log, plan, tests, provenance, keep_db, sc, strict, rows, seed, data
             new.start()
             if watch:
                 watch.app("new", True)
-            app.deployed(log, ctx, sc, dbname, sid, old, tests, provenance, database)
+            app.deployed(log, ctx, sc, dbname, sid, tests, provenance, database)
 
         elif kind == "rollback_check":
             # Can the deployment be rolled back to the old version's schema and data?
@@ -572,9 +584,7 @@ def _execute(log, plan, tests, provenance, keep_db, sc, strict, rows, seed, data
                       expected={"exit": 0}, observed={"exit": back.returncode},
                       error=None if reversible else (back.stderr or "")[-1500:])
             if reversible:
-                checks.preservation(ctx, "note", sid)
-                if not ctx.is_retired:
-                    checks.app_smoke(ctx, "old", sid)
+                app.rolled_back(ctx, sid)
             # Roll forward again so the rest of the plan runs against the deployed version.
             fwd = migrations.apply_migration(new_version, variant.migration, dbname,
                                              log.dir / f"reapply-{tag}-{plan['plan_id']}.log")
@@ -587,7 +597,7 @@ def _execute(log, plan, tests, provenance, keep_db, sc, strict, rows, seed, data
             new.start()
             if watch:
                 watch.app("new", True)
-            checks.app_smoke(ctx, "new", sid)
+            app.redeployed(ctx, sid)
 
         elif kind == "retire_old":
             if watch:
@@ -600,7 +610,7 @@ def _execute(log, plan, tests, provenance, keep_db, sc, strict, rows, seed, data
                       msg="old app process stopped and port closed", app_version="old",
                       expected={"port_open": False}, observed={"port_open": not closed})
             app.introspect(log, dbname)
-            app.retired(ctx, sid, new)
+            app.retired(ctx, sid)
 
         failed_here = _fails(log, start) - failures_before
         stage_log.append({"stage": sid, "kind": kind, "phase": st.get("phase"),
