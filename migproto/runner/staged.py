@@ -126,18 +126,18 @@ def _start_state(log: RunLog, dbname: str, new_version: str,
     return None
 
 
-def _after_sql_stage_rename(log, ctx, dbname, st, sid, cols, old, new) -> None:
+def _after_sql_stage_rename(log, ctx, st, sid, cols) -> None:
     """Original rename-note checks after a SQL stage (unchanged)."""
     both = "note" in cols and "customer_note" in cols
     if st["phase"] == "expand":
-        if old.alive():
+        if not ctx.is_retired:
             checks.app_smoke(ctx, "old", sid)
         if "note" in cols:
             checks.preservation(ctx, "note", sid)
         else:   # the old version still needs it
             log.check(f"{sid}.old_column_present", False, app_version="database",
                       expected={"note_present": True}, observed={"note_present": False})
-        if both and new.alive():
+        if both and ctx.is_deployed:
             checks.columns_agree(ctx, sid)
     elif st["phase"] == "backfill":
         if both:
@@ -156,7 +156,7 @@ def _after_sql_stage_rename(log, ctx, dbname, st, sid, cols, old, new) -> None:
                   observed={"note_present": "note" in cols})
         if "customer_note" in cols:
             checks.preservation(ctx, "customer_note", sid)
-        if new.alive():
+        if ctx.is_deployed:
             checks.app_smoke(ctx, "new", sid)
 
 
@@ -178,14 +178,14 @@ def _data_checks(ctx, sc: scenarios.Scenario, sid: str, cols: list[str], phase: 
             checks.tables_agree(ctx, sid, sc.moved_to)
 
 
-def _after_sql_stage(ctx, sc, st, sid, cols, old, new) -> None:
-    if st["phase"] == "expand" and old.alive():
+def _after_sql_stage(ctx, sc, st, sid, cols) -> None:
+    if st["phase"] == "expand" and not ctx.is_retired:
         checks.app_smoke(ctx, "old", sid)
     _data_checks(ctx, sc, sid, cols, st["phase"])
     if st["phase"] == "contract":
         checks.columns_after_contract(ctx, sid, sc.present_after_contract,
                                       sc.absent_after_contract)
-        if new.alive():
+        if ctx.is_deployed:
             checks.app_smoke(ctx, "new", sid)
 
 
@@ -199,7 +199,8 @@ class _SaleorRun:
 
     @staticmethod
     def retired(ctx, sid, new):
-        if new.alive():
+        ctx.is_retired = True
+        if ctx.is_deployed:
             checks.app_smoke(ctx, "new", sid)
 
     @staticmethod
@@ -241,13 +242,14 @@ class _SaleorRun:
         log.event("schema", stage=sid, note_columns=state["note_columns"],
                   triggers=state["triggers"], schema_state=state)
         if sc.rename_hooks:
-            _after_sql_stage_rename(log, ctx, dbname, st, sid, cols, old, new)
+            _after_sql_stage_rename(log, ctx, st, sid, cols)
         else:
-            _after_sql_stage(ctx, sc, st, sid, cols, old, new)
+            _after_sql_stage(ctx, sc, st, sid, cols)
 
     def deployed(self, log, ctx, sc, dbname, sid, old, tests, provenance, database):
+        ctx.is_deployed = True
         checks.app_smoke(ctx, "new", sid)
-        if old.alive():
+        if not ctx.is_retired:
             checks.app_smoke(ctx, "old", sid)
         selected = list(dict.fromkeys(sc.cases))
         for cid in selected:
@@ -571,7 +573,7 @@ def _execute(log, plan, tests, provenance, keep_db, sc, strict, rows, seed, data
                       error=None if reversible else (back.stderr or "")[-1500:])
             if reversible:
                 checks.preservation(ctx, "note", sid)
-                if old.alive():
+                if not ctx.is_retired:
                     checks.app_smoke(ctx, "old", sid)
             # Roll forward again so the rest of the plan runs against the deployed version.
             fwd = migrations.apply_migration(new_version, variant.migration, dbname,

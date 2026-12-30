@@ -115,6 +115,9 @@ class Context:
     # Expected language per customer, for a case that moves it. None: the case ignores languages.
     languages: dict[int, str] | None = None
     baseline: dict = field(default_factory=dict)  # column -> {id: value} at S0 (`unchanged`)
+    # What the plan did, not what is up: an app that should be running but crashed is an error.
+    is_deployed: bool = False
+    is_retired: bool = False
 
     @classmethod
     def create(cls, log: RunLog, dbname: str, servers: dict[str, AppServer],

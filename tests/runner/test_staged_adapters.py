@@ -125,7 +125,8 @@ def world(monkeypatch):
                         lambda name: {"note_columns": [], "triggers": []})
     monkeypatch.setattr(staged.time, "sleep", lambda s: None)
     monkeypatch.setattr(staged.checks.Context, "create",
-                        lambda *a, **k: SimpleNamespace(expected={1: "a note"}))
+                        lambda *a, **k: SimpleNamespace(
+                            expected={1: "a note"}, is_deployed=False, is_retired=False))
     for name in ("snapshot_columns", "app_smoke", "preservation", "columns_agree", "run_case",
                  "not_null"):
         monkeypatch.setattr(staged.checks, name, lambda *a, **k: True)
@@ -229,6 +230,57 @@ def test_backend_calls_of_a_whole_plan_in_order(world, run):
         ("stop", "new"), ("drop", RUN_DB)]
     assert world.manage_logs == [None, "migrate-new-staged-p.log", "rollback-new-staged-p.log",
                                  "reapply-new-staged-p.log"]
+
+
+@pytest.fixture
+def smoke(world, monkeypatch):
+    """Smoke tests judged by whether the app is up. `smoke.crash` = (role, event): that app dies
+    right after the event is traced."""
+    state = SimpleNamespace(crash=None, apps={})
+    base = staged.AppServer
+
+    class App(base):
+        def __init__(self, role, *args):
+            super().__init__(role, *args)
+            state.apps.setdefault(role, self)
+
+        def alive(self):
+            if state.crash and self is state.apps[state.crash[0]] and state.crash[1] in world.trace:
+                self.up = False
+            return super().alive()
+
+    monkeypatch.setattr(staged, "AppServer", App)
+    monkeypatch.setattr(staged, "_data_checks", lambda *a: None)
+    monkeypatch.setattr(staged.checks, "columns_after_contract", lambda *a: True)
+    monkeypatch.setattr(staged.checks, "app_smoke", lambda ctx, role, stage: state.log.check(
+        f"{stage}.{role}_smoke", state.apps[role].alive(), app_version=role,
+        outcome=None if state.apps[role].alive() else "error"))
+    return state
+
+
+@pytest.mark.parametrize("scenario", ["rename-note", "drop-column"])
+@pytest.mark.parametrize("crash, stage", [
+    (("new", ("stop", "old")), "retire"),
+    (("new", ("sql", RUN_DB, tuple(CONTRACT))), "contract"),
+    (("old", ("sql", RUN_DB, tuple(EXPAND))), "expand"),
+    (("old", ("start", "new")), "deploy"),
+    (("old", ("stop", "new")), "rollback"),
+])
+def test_an_app_that_crashes_is_an_error_not_a_skipped_smoke_test(
+        smoke, tmp_path, monkeypatch, scenario, crash, stage):
+    smoke.crash, smoke.log = crash, RunLog("t", root=tmp_path)
+    result = staged.run(smoke.log, plan(*FULL), None, scenario=scenario)
+    outcomes = {c["name"]: c["outcome"] for c in smoke.log.checks}
+    assert outcomes[f"{stage}.{crash[0]}_smoke"] == "error"
+    assert not result["ok"]
+
+
+def test_an_app_that_should_not_be_running_is_not_smoke_tested(smoke, tmp_path):
+    """The new app is not deployed yet at retire and contract; the old one is retired at deploy."""
+    smoke.log = RunLog("t", root=tmp_path)
+    staged.run(smoke.log, plan(*FULL[:2], RETIRE, FULL[-1], DEPLOY), None, scenario="rename-note")
+    smokes = [c["name"] for c in smoke.log.checks if c["name"].endswith("_smoke")]
+    assert smokes == ["S0.old_smoke", "expand.old_smoke", "deploy.new_smoke"]
 
 
 def test_no_rollback_stage_means_no_reverse(world, run):
