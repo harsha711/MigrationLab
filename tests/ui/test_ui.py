@@ -140,10 +140,23 @@ def test_the_rollout_shows_where_a_plan_broke_and_its_repair(base_url):
 
 
 def test_the_rollout_keeps_the_old_app_running_when_it_was_never_stopped(base_url):
-    failed, _ = rollouts(base_url, "live-ordering-revision")
+    failed, _ = rollouts(base_url, "live-ordering-revision")   # a v0 record: no outcomes
     assert failed["old_stops"] == len(failed["steps"])
     assert failed["steps"][-1]["label"] == "Stop old app"
-    assert [s["result"] for s in failed["steps"]][-2:] == ["1 failed", "Not reached"]
+    assert [s["result"] for s in failed["steps"]][-2:] == ["1 not passed", "Not reached"]
+    attempt = get_json(f"{base_url}/api/run?id=live-ordering-revision")["attempts"][0]
+    assert {f["outcome"] for f in attempt["failures"]} == {None}
+
+
+@pytest.mark.parametrize("outcomes, result", [
+    (["fail"], "1 failed"), (["refused"], "Refused"), ([None, None], "2 not passed"),
+    (["fail", None], "1 failed, 1 not passed"),
+])
+def test_a_stage_says_only_what_was_recorded(outcomes, result):
+    attempt = {"stages": [{"stage_id": "s", "stage_kind": "sql", "phase": "expand"}], "plans": [],
+               "failures": [{"stage_id": "s", "outcome": o} for o in outcomes]}
+    step, = labels.rollout(attempt)["steps"]
+    assert (step["result"], step["tone"]) == (result, "bad")
 
 
 def test_a_run_without_a_staged_plan_has_no_rollout(base_url):

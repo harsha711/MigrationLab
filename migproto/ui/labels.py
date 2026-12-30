@@ -34,8 +34,10 @@ def rollout(attempt: dict) -> dict | None:
     steps = []
     for stage_id, kind, phase in planned:
         here = [f["outcome"] for f in attempt["failures"] if f["stage_id"] == stage_id]
-        failed = sum(outcome != "refused" for outcome in here)
-        result = (f"{failed} failed" if failed else "Refused" if here
+        unknown = here.count(None)   # v0 cannot tell failed, refused and error apart
+        failed = len(here) - unknown - here.count("refused")
+        counts = [f"{n} {word}" for n, word in ((failed, "failed"), (unknown, "not passed")) if n]
+        result = (", ".join(counts) if counts else "Refused" if here
                   else "No failures" if stage_id in ran else "Not reached")
         steps.append({"id": stage_id, "label": STEPS.get(kind) or STEPS.get(phase) or stage_id,
                       "result": result,

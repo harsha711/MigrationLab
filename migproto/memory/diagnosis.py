@@ -43,5 +43,5 @@ def explain(check: dict, app_id: str | None = None) -> dict:
     elif "earlier_failures" in seen:
         why = f"Checks that had already failed: {seen['earlier_failures']}"
     return {"observation_id": check["observation_id"], "check_name": name,
-            "stage_id": check.get("stage_id"), "outcome": check.get("outcome") or "fail",
+            "stage_id": check.get("stage_id"), "outcome": check.get("outcome"),   # None in v0: unknown
             "title": title, "why": why}
