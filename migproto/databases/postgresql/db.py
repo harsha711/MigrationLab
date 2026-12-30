@@ -28,10 +28,13 @@ DENYLIST = [
     r"\bpg_read_binary_file\b",
     r"\blo_import\b",
     r"\blo_export\b",
-    r"\bdblink\b",
+    r"\bdblink(_\w+)?\b",
     r"\bpg_terminate_backend\b",
-    r"\bLANGUAGE\s+(?!plpgsql\b|sql\b)\w+",
+    # The name may be quoted, and a quoted one needs no space before it.
+    r"\bLANGUAGE(?!\s*['\"]?(plpgsql|sql)\b)(\s+|\s*['\"$]+)\w",
 ]
+_RUN_DB = re.compile(re.escape(RUN_DB_PREFIX) + r"[A-Za-z0-9._-]+")   # safe inside `url`
+_BLOCK_COMMENT = re.compile(r"/\*(?:(?!/\*|\*/).)*\*/", re.DOTALL)     # innermost: they nest
 
 
 class GuardError(Exception):
@@ -45,16 +48,26 @@ def url(dbname: str) -> str:
 def guard_target(host: str, dbname: str) -> None:
     if host not in ALLOWED_HOSTS:
         raise GuardError(f"refusing non-local database host {host!r}")
-    if not dbname.startswith(RUN_DB_PREFIX):
+    if not _RUN_DB.fullmatch(dbname):
         raise GuardError(
             f"refusing database {dbname!r}: generated SQL may only run on "
             f"disposable '{RUN_DB_PREFIX}*' databases"
         )
 
 
+def _without_comments(statement: str) -> str:
+    """Comments become spaces, as PostgreSQL reads them. Text in strings is not told apart, so
+    `guard_sql` also searches the original."""
+    found = 1
+    while found:
+        statement, found = _BLOCK_COMMENT.subn(" ", statement)
+    return re.sub(r"--[^\n]*", " ", statement)
+
+
 def guard_sql(statement: str) -> None:
+    texts = (statement, _without_comments(statement))
     for pattern in DENYLIST:
-        if re.search(pattern, statement, flags=re.IGNORECASE):
+        if any(re.search(pattern, text, flags=re.IGNORECASE) for text in texts):
             raise GuardError(f"statement matches denylist pattern {pattern!r}")
 
 
