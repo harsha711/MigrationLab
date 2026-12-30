@@ -15,7 +15,23 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DB = ROOT / "data" / "memory.sqlite"
 SOURCES = (ROOT / "examples", ROOT / "runs")
 
-SCHEMA = """
+CLAIMS_SQL = """
+CREATE TABLE IF NOT EXISTS claims (
+  claim_id TEXT, run_id TEXT REFERENCES runs, attempt_id TEXT, role TEXT, kind TEXT,
+  text TEXT, provenance TEXT, structured INTEGER,
+  PRIMARY KEY (run_id, claim_id)
+)
+"""
+EVIDENCE_SQL = """
+CREATE TABLE IF NOT EXISTS claim_evidence (
+  run_id TEXT, claim_id TEXT, observation_id TEXT,
+  resolved INTEGER,                      -- 1 if the ID matches an observation of the run
+  PRIMARY KEY (run_id, claim_id, observation_id),
+  FOREIGN KEY (run_id, claim_id) REFERENCES claims (run_id, claim_id)
+)
+"""
+
+SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS runs (
   run_id TEXT PRIMARY KEY,
   path TEXT, source_kind TEXT,           -- 'fixture' | 'local_run'
@@ -61,16 +77,8 @@ CREATE TABLE IF NOT EXISTS observation_steps (
   app_version TEXT, op TEXT, user_label TEXT, ok INTEGER, value TEXT, error TEXT,
   PRIMARY KEY (observation_id, step)
 );
-CREATE TABLE IF NOT EXISTS claims (
-  claim_id TEXT PRIMARY KEY,
-  run_id TEXT REFERENCES runs, attempt_id TEXT, role TEXT, kind TEXT,
-  text TEXT, provenance TEXT, structured INTEGER
-);
-CREATE TABLE IF NOT EXISTS claim_evidence (
-  claim_id TEXT REFERENCES claims, observation_id TEXT,
-  resolved INTEGER,                      -- 1 if the ID matches an observation of the run
-  PRIMARY KEY (claim_id, observation_id)
-);
+{CLAIMS_SQL};
+{EVIDENCE_SQL};
 CREATE TABLE IF NOT EXISTS events (
   run_id TEXT REFERENCES runs, seq INTEGER, attempt_id TEXT, stage_id TEXT,
   kind TEXT, t REAL, raw_json TEXT,
@@ -99,7 +107,35 @@ def _migrate(conn: sqlite3.Connection) -> None:
         for col, sql_type in columns.items():
             if col not in have:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {sql_type}")
+    if not any(row["name"] == "run_id" for row in conn.execute("PRAGMA table_info(claim_evidence)")):
+        _scope_legacy_claims(conn)
     conn.commit()
+
+
+def _scope_legacy_claims(conn: sqlite3.Connection) -> None:
+    """Preserve the old tables: a discarded claim cannot be inferred from its links."""
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        # Another opener may have completed the upgrade while we waited for the lock.
+        if any(row["name"] == "run_id" for row in conn.execute("PRAGMA table_info(claim_evidence)")):
+            return
+        conn.execute("ALTER TABLE claim_evidence RENAME TO legacy_claim_evidence")
+        conn.execute("ALTER TABLE claims RENAME TO legacy_claims")
+        conn.execute(CLAIMS_SQL)
+        conn.execute(EVIDENCE_SQL)
+        conn.execute("""
+            INSERT INTO claims (run_id, claim_id, attempt_id, role, kind, text, provenance, structured)
+            SELECT run_id, claim_id, attempt_id, role, kind, text, provenance, structured FROM legacy_claims
+        """)
+        # Keep dangling references as recorded. A check from a different run cannot
+        # support the surviving claim, even when both runs recorded the same claim ID.
+        conn.execute("""
+            INSERT INTO claim_evidence (run_id, claim_id, observation_id, resolved)
+            SELECT c.run_id, e.claim_id, e.observation_id, e.resolved
+            FROM legacy_claim_evidence e JOIN legacy_claims c USING (claim_id)
+            LEFT JOIN observations o USING (observation_id)
+            WHERE e.resolved = 0 OR o.run_id IS NULL OR o.run_id = c.run_id
+        """)
 
 
 def connect(path=None) -> sqlite3.Connection:
@@ -108,9 +144,13 @@ def connect(path=None) -> sqlite3.Connection:
     if path != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.executescript(SCHEMA)
-    _migrate(conn)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.executescript(SCHEMA)
+        _migrate(conn)
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
@@ -182,7 +222,7 @@ def ingest(conn: sqlite3.Connection, run_dir) -> str:
                            "kind": c["kind"], "text": c["text"], "provenance": c["provenance"],
                            "structured": c["structured"]})
             for link in c["evidence"]:
-                ins("claim_evidence", {"claim_id": c["claim_id"], **link})
+                ins("claim_evidence", {"run_id": rid, "claim_id": c["claim_id"], **link})
         for e in r["events"]:
             ins("events", {"run_id": rid, "seq": e["seq"], "attempt_id": _aid(rid, e["attempt"]),
                            "stage_id": e["stage_id"], "kind": e["kind"], "t": e["t"],

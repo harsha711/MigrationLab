@@ -74,6 +74,8 @@ flowchart LR
 
 The run directory is the evidence. The [SQLite store](../../migproto/memory/store.py) is an append-only index of it. Only runner code creates checks and verdicts; agents propose.
 
+Two exported copies can share a recorded claim ID. The index pairs that ID with the run directory name and resolves evidence within that run. Opening an older index upgrades the two claim tables together and keeps the originals as `legacy_claims` and `legacy_claim_evidence`. If an earlier import discarded a duplicate claim, ingest the affected run directory again. The index alone cannot recover its text or links.
+
 ## 1. Review request
 
 Parsed by [`prompts/request.py`](../../migproto/agents/prompts/request.py), from the default for a scenario or a `--request` JSON file. Saved as `agents/review-request.json`.

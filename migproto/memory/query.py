@@ -100,13 +100,14 @@ def list_runs(conn) -> list[dict]:
 def _claims(conn, where: str, args: tuple) -> list[dict]:
     """Claims with their cited evidence (observation status / outcome when resolved)."""
     out = []
-    for c in conn.execute("SELECT claim_id, role, kind, text, provenance, structured FROM claims "
+    for c in conn.execute("SELECT run_id, claim_id, role, kind, text, provenance, structured FROM claims "
                           f"WHERE {where} ORDER BY claim_id", args):
         c = dict(c)
+        run_id = c.pop("run_id")
         c["evidence"] = [dict(e) for e in conn.execute(
             "SELECT ce.observation_id, ce.resolved, o.check_name, o.status, o.outcome "
-            "FROM claim_evidence ce LEFT JOIN observations o USING (observation_id) "
-            "WHERE ce.claim_id = ? ORDER BY o.seq", (c["claim_id"],))]
+            "FROM claim_evidence ce LEFT JOIN observations o USING (run_id, observation_id) "
+            "WHERE ce.run_id = ? AND ce.claim_id = ? ORDER BY o.seq", (run_id, c["claim_id"]))]
         out.append(c)
     return out
 
