@@ -13,7 +13,10 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8,<10"]
+dev = [
+    "markdown-it-py>=4,<5",
+    "pytest>=8,<10",
+]
 
 [project.scripts]
 migproto = "migproto.cli:main"
