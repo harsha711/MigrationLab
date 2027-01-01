@@ -20,6 +20,37 @@ def lines(log):
     return [json.loads(x) for x in (log.dir / "events.jsonl").read_text().splitlines()]
 
 
+def test_failed_check_prints_one_line_and_keeps_full_error(log, capsys):
+    error = "create failed:\r\n  missing\tcolumn\x07"
+    log.check("old_app.create", False, error=error)
+    output = capsys.readouterr().out.splitlines()
+    assert len(output) == 1
+    assert output[0].endswith("old_app.create: create failed: missing column")
+    assert lines(log)[0]["error"] == error
+
+
+def test_long_check_error_preserves_both_ends(log, capsys):
+    error = "Traceback\n" + "x" * 500 + "\nValueError: missing field"
+    log.check("new_app.read", False, error=error)
+    reason = capsys.readouterr().out.split("new_app.read: ")[-1].rstrip()
+    assert reason.startswith("Traceback ")
+    assert reason.endswith("ValueError: missing field")
+    assert len(reason) <= 160
+    assert lines(log)[0]["error"] == error
+
+
+@pytest.mark.parametrize("kind,status,data", [
+    ("check", "FAIL", {}),
+    ("check", "FAIL", {"error": "  \n "}),
+    ("check", "PASS", {"error": "ignored"}),
+    ("check", "SKIP", {"error": "ignored"}),
+    ("stage", "FAIL", {"error": "ignored"}),
+])
+def test_unrelated_terminal_lines_are_unchanged(log, capsys, kind, status, data):
+    record = log.event(kind, name="sample", status=status, **data)
+    assert capsys.readouterr().out == f"[{record['t']:8.1f}s] {kind:<14} {status:<6} sample\n"
+
+
 def test_check_keeps_v0_keys_and_adds_scope(log):
     log.scope["app_commits"] = {"old": "abc", "new": "def"}
     log.scope["schema_state"] = {"schema_hash": "h"}

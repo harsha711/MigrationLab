@@ -100,6 +100,15 @@ class RunLog:
         detail = data.get("name") or data.get("stage") or data.get("msg") or \
             str(data.get("cmd") or "")[:100]
         status = data.get("status", "")
+        if kind == "check" and status == "FAIL" and data.get("error"):
+            # Keep the traceback headline and final exception on one terminal line.
+            reason = " ".join(str(data["error"]).split())
+            if not reason.isprintable():
+                reason = "".join(c for c in reason if c.isprintable())
+            if len(reason) > 160:
+                reason = reason[:75] + " ... " + reason[-80:]
+            if reason:
+                detail = f"{detail}: {reason}"
         print(f"[{record['t']:8.1f}s] {kind:<14} {status:<6} {detail}", flush=True)
         return record
 
